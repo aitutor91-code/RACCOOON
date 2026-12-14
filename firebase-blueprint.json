@@ -1,0 +1,133 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private cryptographic profile for a signed-in Ciphera user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "ephemeralHandle": { "type": "string", "description": "Rotating anonymous handle." },
+        "safetyFingerprint": { "type": "string", "description": "SHA-256 EC P-256 public key fingerprint." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "ephemeralHandle", "safetyFingerprint", "createdAt", "updatedAt"]
+    },
+    "RoomInvite": {
+      "title": "RoomInvite",
+      "description": "Secret invite lookup document addressed by exact invite code.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "description": "Target room document ID." },
+        "creatorUid": { "type": "string", "description": "Firebase Auth UID of the room creator." },
+        "title": { "type": "string", "description": "Room title shown on join." },
+        "mood": { "type": "string", "enum": ["PRIVATE_DM", "GROUP_PLANNING", "EPHEMERAL_BURN"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["roomId", "creatorUid", "title", "mood", "createdAt"]
+    },
+    "RelayRoom": {
+      "title": "RelayRoom",
+      "description": "End-to-end encrypted multi-device room synced through Firestore.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "mood": { "type": "string", "enum": ["PRIVATE_DM", "GROUP_PLANNING", "EPHEMERAL_BURN"] },
+        "dmTone": { "type": "string", "enum": ["DARK_SLATE", "WARM_PAPER"] },
+        "inviteCode": { "type": "string" },
+        "creatorUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "memberHandles": { "type": "array" },
+        "epochNumber": { "type": "integer" },
+        "epochKeyHash": { "type": "string" },
+        "burnTtlSeconds": { "type": "integer" },
+        "locked": { "type": "boolean" },
+        "lastPreview": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "mood", "dmTone", "inviteCode", "creatorUid", "memberUids", "memberHandles", "epochNumber", "epochKeyHash", "burnTtlSeconds", "locked", "lastPreview", "createdAt", "updatedAt"]
+    },
+    "SealedEnvelopeDoc": {
+      "title": "SealedEnvelopeDoc",
+      "description": "Zero-plaintext AES-256-GCM outer routing envelope stored in Firestore.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string" },
+        "senderUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "ephemeralRoutingToken": { "type": "string" },
+        "timestampBucket": { "type": "string" },
+        "ivBase64": { "type": "string" },
+        "ciphertextBase64": { "type": "string" },
+        "payloadByteCount": { "type": "integer" },
+        "expiresAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "senderUid", "memberUids", "ephemeralRoutingToken", "timestampBucket", "ivBase64", "ciphertextBase64", "payloadByteCount", "expiresAtMs", "createdAt", "updatedAt"]
+    },
+    "EncryptedFileChunk": {
+      "title": "EncryptedFileChunk",
+      "description": "Encrypted streaming file chunk relayed between room members.",
+      "type": "object",
+      "properties": {
+        "transferId": { "type": "string" },
+        "roomId": { "type": "string" },
+        "senderUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "chunkIndex": { "type": "integer" },
+        "totalChunks": { "type": "integer" },
+        "ivBase64": { "type": "string" },
+        "dataBase64": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["transferId", "roomId", "senderUid", "memberUids", "chunkIndex", "totalChunks", "ivBase64", "dataBase64", "createdAt"]
+    },
+    "CallSession": {
+      "title": "CallSession",
+      "description": "Real-time encrypted audio/video call signaling document.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string" },
+        "callerUid": { "type": "string" },
+        "callerHandle": { "type": "string" },
+        "calleeUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "callType": { "type": "string", "enum": ["AUDIO", "VIDEO"] },
+        "status": { "type": "string", "enum": ["RINGING", "ACTIVE", "ENDED", "DECLINED"] },
+        "sdpOffer": { "type": "string" },
+        "sdpAnswer": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "callerUid", "callerHandle", "calleeUid", "memberUids", "callType", "status", "sdpOffer", "sdpAnswer", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user cryptographic identity record."
+    },
+    "/invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/RoomInvite" },
+      "description": "Invite code lookup for joining remote rooms."
+    },
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/RelayRoom" },
+      "description": "Encrypted real-time rooms shared across remote peers."
+    },
+    "/rooms/{roomId}/envelopes/{envelopeId}": {
+      "schema": { "$ref": "#/entities/SealedEnvelopeDoc" },
+      "description": "AES-256-GCM sealed envelopes for messages, polls, splits, and file offers."
+    },
+    "/rooms/{roomId}/fileChunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/EncryptedFileChunk" },
+      "description": "Encrypted file transfer chunks."
+    },
+    "/rooms/{roomId}/calls/{callId}": {
+      "schema": { "$ref": "#/entities/CallSession" },
+      "description": "Real-time audio and video call signaling."
+    }
+  }
+}

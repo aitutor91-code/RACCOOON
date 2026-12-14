@@ -1,0 +1,265 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidBoundedStringList(arr, minLen, maxLen) {
+      return arr is list &&
+             arr.size() >= minLen &&
+             arr.size() <= maxLen &&
+             (arr.size() == 0 || arr[0] is string);
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.ephemeralHandle is string && data.ephemeralHandle.size() >= 3 && data.ephemeralHandle.size() <= 64 &&
+             data.safetyFingerprint is string && data.safetyFingerprint.size() >= 8 && data.safetyFingerprint.size() <= 64 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidInvite(data) {
+      return data.roomId is string && isValidId(data.roomId) &&
+             data.creatorUid is string && data.creatorUid.size() >= 1 && data.creatorUid.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 60 &&
+             data.mood in ['PRIVATE_DM', 'GROUP_PLANNING', 'EPHEMERAL_BURN'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidRoom(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 60 &&
+             data.mood in ['PRIVATE_DM', 'GROUP_PLANNING', 'EPHEMERAL_BURN'] &&
+             data.dmTone in ['DARK_SLATE', 'WARM_PAPER'] &&
+             data.inviteCode is string && data.inviteCode.size() >= 6 && data.inviteCode.size() <= 32 &&
+             data.inviteCode.matches('^[a-zA-Z0-9_\\-]+$') &&
+             data.creatorUid is string && data.creatorUid.size() >= 1 && data.creatorUid.size() <= 128 &&
+             isValidBoundedStringList(data.memberUids, 1, 25) &&
+             isValidBoundedStringList(data.memberHandles, 1, 25) &&
+             data.epochNumber is int && data.epochNumber >= 1 && data.epochNumber <= 100000 &&
+             data.epochKeyHash is string && data.epochKeyHash.size() >= 4 && data.epochKeyHash.size() <= 64 &&
+             data.burnTtlSeconds is int && data.burnTtlSeconds >= 0 && data.burnTtlSeconds <= 86400 &&
+             data.locked is bool &&
+             data.lastPreview is string && data.lastPreview.size() <= 120 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidEnvelope(data) {
+      return data.roomId is string && isValidId(data.roomId) &&
+             data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128 &&
+             isValidBoundedStringList(data.memberUids, 1, 25) &&
+             data.ephemeralRoutingToken is string && data.ephemeralRoutingToken.size() >= 6 && data.ephemeralRoutingToken.size() <= 64 &&
+             data.timestampBucket is string && data.timestampBucket.size() >= 6 && data.timestampBucket.size() <= 48 &&
+             data.ivBase64 is string && data.ivBase64.size() >= 8 && data.ivBase64.size() <= 64 &&
+             data.ciphertextBase64 is string && data.ciphertextBase64.size() >= 8 && data.ciphertextBase64.size() <= 750000 &&
+             data.payloadByteCount is int && data.payloadByteCount >= 0 && data.payloadByteCount <= 750000 &&
+             data.expiresAtMs is int && data.expiresAtMs >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidFileChunk(data) {
+      return data.transferId is string && isValidId(data.transferId) &&
+             data.roomId is string && isValidId(data.roomId) &&
+             data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128 &&
+             isValidBoundedStringList(data.memberUids, 1, 25) &&
+             data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex <= 20000 &&
+             data.totalChunks is int && data.totalChunks >= 1 && data.totalChunks <= 20000 &&
+             data.ivBase64 is string && data.ivBase64.size() >= 8 && data.ivBase64.size() <= 64 &&
+             data.dataBase64 is string && data.dataBase64.size() >= 4 && data.dataBase64.size() <= 600000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidCall(data) {
+      return data.roomId is string && isValidId(data.roomId) &&
+             data.callerUid is string && data.callerUid.size() >= 1 && data.callerUid.size() <= 128 &&
+             data.callerHandle is string && data.callerHandle.size() >= 2 && data.callerHandle.size() <= 64 &&
+             data.calleeUid is string && data.calleeUid.size() <= 128 &&
+             isValidBoundedStringList(data.memberUids, 1, 25) &&
+             data.callType in ['AUDIO', 'VIDEO'] &&
+             data.status in ['RINGING', 'ACTIVE', 'ENDED', 'DECLINED'] &&
+             data.sdpOffer is string && data.sdpOffer.size() <= 20000 &&
+             data.sdpAnswer is string && data.sdpAnswer.size() <= 20000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // 1. User Profiles (strict owner isolation)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'ephemeralHandle', 'safetyFingerprint', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'ephemeralHandle', 'safetyFingerprint', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['ephemeralHandle', 'safetyFingerprint', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // 2. Invite Codes (direct get by exact code only; list forbidden so codes cannot be scraped)
+    match /invites/{inviteCode} {
+      allow get: if isSignedIn() && isValidId(inviteCode);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(inviteCode) &&
+                       incoming().creatorUid == request.auth.uid &&
+                       incoming().keys().hasAll(['roomId', 'creatorUid', 'title', 'mood', 'createdAt']) &&
+                       incoming().keys().hasOnly(['roomId', 'creatorUid', 'title', 'mood', 'createdAt']) &&
+                       isValidInvite(incoming());
+
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(inviteCode) && existing().creatorUid == request.auth.uid;
+    }
+
+    // 3. Relay Rooms
+    match /rooms/{roomId} {
+      allow get: if isSignedIn() && isValidId(roomId) && (
+        request.auth.uid in existing().memberUids ||
+        exists(/databases/$(database)/documents/invites/$(existing().inviteCode))
+      );
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(roomId) &&
+                       incoming().creatorUid == request.auth.uid &&
+                       request.auth.uid in incoming().memberUids &&
+                       incoming().keys().hasAll(['title', 'mood', 'dmTone', 'inviteCode', 'creatorUid', 'memberUids', 'memberHandles', 'epochNumber', 'epochKeyHash', 'burnTtlSeconds', 'locked', 'lastPreview', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['title', 'mood', 'dmTone', 'inviteCode', 'creatorUid', 'memberUids', 'memberHandles', 'epochNumber', 'epochKeyHash', 'burnTtlSeconds', 'locked', 'lastPreview', 'createdAt', 'updatedAt']) &&
+                       isValidRoom(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(roomId) &&
+                       isValidRoom(incoming()) &&
+                       incoming().creatorUid == existing().creatorUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().inviteCode == existing().inviteCode && (
+                         // Action A: Remote peer joining with a valid invite code
+                         (!(request.auth.uid in existing().memberUids) &&
+                          request.auth.uid in incoming().memberUids &&
+                          incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                          incoming().memberUids.hasAll(existing().memberUids) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberHandles', 'epochNumber', 'epochKeyHash', 'updatedAt']) &&
+                          exists(/databases/$(database)/documents/invites/$(existing().inviteCode))) ||
+                         // Action B: Existing member updating room mood, epoch, lock, or activity
+                         (request.auth.uid in existing().memberUids &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['dmTone', 'epochNumber', 'epochKeyHash', 'memberUids', 'memberHandles', 'locked', 'burnTtlSeconds', 'lastPreview', 'updatedAt']))
+                       );
+
+      allow delete: if isSignedIn() && isValidId(roomId) && existing().creatorUid == request.auth.uid;
+
+      // 3a. Sealed Envelopes subcollection (denormalized memberUids for fast list queries)
+      match /envelopes/{envelopeId} {
+        allow get: if isSignedIn() && isValidId(roomId) && isValidId(envelopeId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(roomId) &&
+                         isValidId(envelopeId) &&
+                         incoming().roomId == roomId &&
+                         incoming().senderUid == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().keys().hasAll(['roomId', 'senderUid', 'memberUids', 'ephemeralRoutingToken', 'timestampBucket', 'ivBase64', 'ciphertextBase64', 'payloadByteCount', 'expiresAtMs', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['roomId', 'senderUid', 'memberUids', 'ephemeralRoutingToken', 'timestampBucket', 'ivBase64', 'ciphertextBase64', 'payloadByteCount', 'expiresAtMs', 'createdAt', 'updatedAt']) &&
+                         isValidEnvelope(incoming()) &&
+                         request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.memberUids;
+
+        allow update: if isSignedIn() &&
+                         isValidId(roomId) &&
+                         isValidId(envelopeId) &&
+                         isValidEnvelope(incoming()) &&
+                         request.auth.uid in existing().memberUids &&
+                         incoming().roomId == existing().roomId &&
+                         incoming().senderUid == existing().senderUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['ephemeralRoutingToken', 'ivBase64', 'ciphertextBase64', 'payloadByteCount', 'memberUids', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(roomId) && isValidId(envelopeId) && request.auth.uid in existing().memberUids;
+      }
+
+      // 3b. Encrypted File Chunks subcollection
+      match /fileChunks/{chunkId} {
+        allow get: if isSignedIn() && isValidId(roomId) && isValidId(chunkId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(roomId) &&
+                         isValidId(chunkId) &&
+                         incoming().roomId == roomId &&
+                         incoming().senderUid == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().keys().hasAll(['transferId', 'roomId', 'senderUid', 'memberUids', 'chunkIndex', 'totalChunks', 'ivBase64', 'dataBase64', 'createdAt']) &&
+                         incoming().keys().hasOnly(['transferId', 'roomId', 'senderUid', 'memberUids', 'chunkIndex', 'totalChunks', 'ivBase64', 'dataBase64', 'createdAt']) &&
+                         isValidFileChunk(incoming()) &&
+                         request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.memberUids;
+
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(roomId) && isValidId(chunkId) && request.auth.uid in existing().memberUids;
+      }
+
+      // 3c. Audio/Video Call Signaling subcollection
+      match /calls/{callId} {
+        allow get: if isSignedIn() && isValidId(roomId) && isValidId(callId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(roomId) &&
+                         isValidId(callId) &&
+                         incoming().roomId == roomId &&
+                         incoming().callerUid == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().status == 'RINGING' &&
+                         incoming().keys().hasAll(['roomId', 'callerUid', 'callerHandle', 'calleeUid', 'memberUids', 'callType', 'status', 'sdpOffer', 'sdpAnswer', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['roomId', 'callerUid', 'callerHandle', 'calleeUid', 'memberUids', 'callType', 'status', 'sdpOffer', 'sdpAnswer', 'createdAt', 'updatedAt']) &&
+                         isValidCall(incoming()) &&
+                         request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.memberUids;
+
+        allow update: if isSignedIn() &&
+                         isValidId(roomId) &&
+                         isValidId(callId) &&
+                         isValidCall(incoming()) &&
+                         request.auth.uid in existing().memberUids &&
+                         !(existing().status in ['ENDED', 'DECLINED']) &&
+                         incoming().roomId == existing().roomId &&
+                         incoming().callerUid == existing().callerUid &&
+                         incoming().callType == existing().callType &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'calleeUid', 'sdpAnswer', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(roomId) && isValidId(callId) && existing().callerUid == request.auth.uid;
+      }
+    }
+  }
+}

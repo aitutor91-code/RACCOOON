@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">Ciphera</string>
+    <string name="inbox_title">CIPHERA</string>
+    <string name="network_view_label">NET</string>
+    <string name="device_view_label">DEV</string>
+    <string name="compose_hint">Message</string>
+    <string name="cd_back">Back</string>
+    <string name="cd_identity">Identity &amp; QR</string>
+    <string name="cd_vault_security">Vault security</string>
+    <string name="cd_morph_composer">Attachments &amp; cards</string>
+    <string name="cd_camera">Camera</string>
+    <string name="cd_audio_call">Voice call</string>
+    <string name="cd_video_call">Video call</string>
+    <string name="cd_send_message">Send</string>
+    <string name="cd_room_settings">Room controls</string>
+</resources>

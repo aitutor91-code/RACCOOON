@@ -1,0 +1,6 @@
+{
+  "name": "Ciphera",
+  "description": "Privacy-first, metadata-minimized Android messenger prototype with an adaptive editorial visual engine, sealed-sender AES-GCM envelopes, MLS-style epochs, inline polls and splits, and panic wipe.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
