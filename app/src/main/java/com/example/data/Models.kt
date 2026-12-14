@@ -130,7 +130,8 @@ data class ChatRoom(
     val burnTtlSeconds: Int?,
     val unreadCount: Int,
     val lastActivityMs: Long,
-    val lastPreview: String = ""
+    val lastPreview: String = "",
+    val isFavorite: Boolean = false
 )
 
 data class DecryptedMessage(
@@ -139,10 +140,16 @@ data class DecryptedMessage(
     val outerEnvelope: OuterRoutingEnvelope,
     val innerPayload: InnerEncryptedPayload?,
     val createdAtMs: Long,
-    val expiresAtMs: Long?
+    val expiresAtMs: Long?,
+    val isStarred: Boolean = false
 ) {
     val isUndecryptable: Boolean get() = innerPayload == null
 }
+
+data class StarredMessageItem(
+    val message: DecryptedMessage,
+    val roomTitle: String
+)
 
 data class LocalIdentity(
     val ephemeralHandle: String,

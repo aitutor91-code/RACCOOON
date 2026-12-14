@@ -24,7 +24,8 @@ data class RoomEntity(
     val burnTtlSeconds: Int?,
     val unreadCount: Int,
     val lastActivityMs: Long,
-    val lastPreview: String
+    val lastPreview: String,
+    val isFavorite: Boolean = false
 )
 
 @Entity(
@@ -49,7 +50,8 @@ data class EnvelopeEntity(
     val ciphertextBase64: String,
     val payloadByteCount: Int,
     val createdAtMs: Long,
-    val expiresAtMs: Long?
+    val expiresAtMs: Long?,
+    val isStarred: Boolean = false
 )
 
 @Entity(tableName = "local_identity")

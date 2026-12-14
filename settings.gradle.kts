@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Ciphera"
+rootProject.name = "cœur"
 
 include(":app")

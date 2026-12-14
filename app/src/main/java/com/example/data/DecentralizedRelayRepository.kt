@@ -110,10 +110,77 @@ class DecentralizedRelayRepository(
                         outerEnvelope = outer,
                         innerPayload = inner,
                         createdAtMs = entity.createdAtMs,
-                        expiresAtMs = entity.expiresAtMs
+                        expiresAtMs = entity.expiresAtMs,
+                        isStarred = entity.isStarred
                     )
                 }
         }
+    }
+
+    val totalMessageCountFlow: Flow<Int> = dao.observeTotalEnvelopeCount()
+
+    fun observeStarredMessages(): Flow<List<StarredMessageItem>> {
+        return combine(
+            dao.observeStarredEnvelopes(),
+            dao.observeRooms(),
+            dao.observeIdentity()
+        ) { envelopes, rooms, identity ->
+            val roomMap = rooms.associateBy { it.id }
+            val myPub = identity?.pubkeyHex.orEmpty()
+            val myHandle = identity?.ephemeralHandle ?: "me"
+            val nowMs = System.currentTimeMillis()
+            envelopes
+                .filter { it.expiresAtMs == null || it.expiresAtMs > nowMs }
+                .mapNotNull { entity ->
+                    val roomEntity = roomMap[entity.roomId] ?: return@mapNotNull null
+                    val roomKey = decryptStoredRoomKey(roomEntity)
+                    val outer = OuterRoutingEnvelope(
+                        ephemeralRoutingToken = entity.ephemeralRoutingToken,
+                        timestampBucket = entity.timestampBucket,
+                        ivBase64 = entity.ivBase64,
+                        ciphertextBase64 = entity.ciphertextBase64,
+                        payloadByteCount = entity.payloadByteCount
+                    )
+                    val inner = if (roomKey != null) {
+                        codec.unsealWithRoomKey(roomKey, outer, myHandle)
+                            ?.copy(isFromMe = entity.senderPubkeyHex == myPub)
+                    } else null
+                    StarredMessageItem(
+                        message = DecryptedMessage(
+                            id = entity.id,
+                            roomId = entity.roomId,
+                            outerEnvelope = outer,
+                            innerPayload = inner,
+                            createdAtMs = entity.createdAtMs,
+                            expiresAtMs = entity.expiresAtMs,
+                            isStarred = true
+                        ),
+                        roomTitle = roomEntity.title
+                    )
+                }
+        }
+    }
+
+    suspend fun toggleRoomFavorite(roomId: String) = withContext(Dispatchers.IO) {
+        val current = dao.getRoomById(roomId) ?: return@withContext
+        dao.setRoomFavorite(roomId, !current.isFavorite)
+    }
+
+    suspend fun toggleMessageStarred(messageId: String) = withContext(Dispatchers.IO) {
+        val current = dao.getEnvelopeById(messageId) ?: return@withContext
+        dao.setEnvelopeStarred(messageId, !current.isStarred)
+    }
+
+    suspend fun clearRoomHistory(roomId: String): Int = withContext(Dispatchers.IO) {
+        val deleted = dao.deleteEnvelopesForRoom(roomId)
+        dao.clearRoomPreview(roomId)
+        deleted
+    }
+
+    suspend fun clearAllChatHistory(): Int = withContext(Dispatchers.IO) {
+        val deleted = dao.deleteAllEnvelopes()
+        dao.clearAllRoomPreviews()
+        deleted
     }
 
     suspend fun bootstrap(): LocalIdentity = withContext(Dispatchers.IO) {
@@ -1505,7 +1572,8 @@ class DecentralizedRelayRepository(
             burnTtlSeconds = burnTtlSeconds,
             unreadCount = unreadCount,
             lastActivityMs = lastActivityMs,
-            lastPreview = lastPreview
+            lastPreview = lastPreview,
+            isFavorite = isFavorite
         )
     }
 }

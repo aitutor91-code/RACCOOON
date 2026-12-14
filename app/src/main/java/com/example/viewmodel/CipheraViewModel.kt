@@ -4,6 +4,11 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.*
+import com.example.ui.theme.AppearancePreferences
+import com.example.ui.theme.CoeurAccentPalette
+import com.example.ui.theme.CoeurAppearanceConfig
+import com.example.ui.theme.CoeurDoodle
+import com.example.ui.theme.CoeurWallpaper
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
@@ -17,12 +22,32 @@ enum class ComposerMode {
     SPLIT
 }
 
+enum class MainTab {
+    CHATS,
+    CALLS,
+    SETTINGS
+}
+
+enum class SettingsSubPage {
+    APPEARANCE,
+    WALLPAPER,
+    FAVORITES,
+    STARRED,
+    CHAT_HISTORY,
+    NETWORK
+}
+
 data class CipheraUiState(
     val isLoading: Boolean = true,
     val identity: LocalIdentity? = null,
+    val appearance: CoeurAppearanceConfig = CoeurAppearanceConfig(),
+    val selectedTab: MainTab = MainTab.CHATS,
+    val settingsSubPage: SettingsSubPage? = null,
     val connectedRelays: Int = 0,
     val totalRelays: Int = 6,
     val rooms: List<ChatRoom> = emptyList(),
+    val starredMessages: List<StarredMessageItem> = emptyList(),
+    val totalMessageCount: Int = 0,
     val activeRoomId: String? = null,
     val activeRoom: ChatRoom? = null,
     val activeMessages: List<DecryptedMessage> = emptyList(),
@@ -51,16 +76,20 @@ data class CipheraUiState(
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CipheraViewModel(
-    private val repository: DecentralizedRelayRepository
+    private val repository: DecentralizedRelayRepository,
+    private val appearancePrefs: AppearancePreferences
 ) : ViewModel() {
 
     private val activeRoomIdFlow = MutableStateFlow<String?>(null)
+    private val _appearance = MutableStateFlow(appearancePrefs.load())
     private val _uiControl = MutableStateFlow(UiControlState())
     private val currentTimeFlow = MutableStateFlow(System.currentTimeMillis())
     private var lastHeaderTapMs = 0L
 
     private data class UiControlState(
         val isLoading: Boolean = true,
+        val selectedTab: MainTab = MainTab.CHATS,
+        val settingsSubPage: SettingsSubPage? = null,
         val isRelayInspectorActive: Boolean = false,
         val composerMode: ComposerMode = ComposerMode.TEXT,
         val composerText: String = "",
@@ -92,6 +121,11 @@ class CipheraViewModel(
 
     private val activeCallFlow: Flow<CallSession?> = repository.observeAnyActiveCall()
 
+    private val starredAndCountFlow: Flow<Pair<List<StarredMessageItem>, Int>> = combine(
+        repository.observeStarredMessages(),
+        repository.totalMessageCountFlow
+    ) { starred, count -> starred to count }
+
     val webRtcCallManager get() = repository.webRtcCallManager
 
     val uiState: StateFlow<CipheraUiState> = combine(
@@ -102,7 +136,9 @@ class CipheraViewModel(
         activeMessagesFlow,
         activeCallFlow,
         _uiControl,
-        currentTimeFlow
+        currentTimeFlow,
+        _appearance,
+        starredAndCountFlow
     ) { values ->
         val identity = values[0] as LocalIdentity?
         val connectedRelays = values[1] as Int
@@ -114,15 +150,23 @@ class CipheraViewModel(
         val activeCall = values[5] as CallSession?
         val ctrl = values[6] as UiControlState
         val nowMs = values[7] as Long
+        val appearance = values[8] as CoeurAppearanceConfig
+        @Suppress("UNCHECKED_CAST")
+        val starredAndCount = values[9] as Pair<List<StarredMessageItem>, Int>
 
         val liveMessages = messages.filter { it.expiresAtMs == null || it.expiresAtMs > nowMs }
 
         CipheraUiState(
             isLoading = ctrl.isLoading,
             identity = identity,
+            appearance = appearance,
+            selectedTab = ctrl.selectedTab,
+            settingsSubPage = ctrl.settingsSubPage,
             connectedRelays = connectedRelays,
             totalRelays = repository.totalRelayCount,
             rooms = rooms,
+            starredMessages = starredAndCount.first,
+            totalMessageCount = starredAndCount.second,
             activeRoomId = activeRoom?.id,
             activeRoom = activeRoom,
             activeMessages = liveMessages,
@@ -151,7 +195,7 @@ class CipheraViewModel(
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000L),
-        initialValue = CipheraUiState()
+        initialValue = CipheraUiState(appearance = appearancePrefs.load())
     )
 
     init {
@@ -168,10 +212,90 @@ class CipheraViewModel(
         }
     }
 
+    // ---- Navigation & Appearance ----
+
+    fun selectMainTab(tab: MainTab) {
+        _uiControl.update { it.copy(selectedTab = tab, settingsSubPage = null) }
+    }
+
+    fun openSettingsSubPage(page: SettingsSubPage?) {
+        _uiControl.update {
+            it.copy(
+                selectedTab = if (page != null) MainTab.SETTINGS else it.selectedTab,
+                settingsSubPage = page
+            )
+        }
+    }
+
+    fun openAppearanceFromRoom() {
+        activeRoomIdFlow.value = null
+        _uiControl.update {
+            it.copy(
+                selectedTab = MainTab.SETTINGS,
+                settingsSubPage = SettingsSubPage.WALLPAPER,
+                showRoomControlsSheet = false
+            )
+        }
+    }
+
+    fun setAccentPalette(accent: CoeurAccentPalette) {
+        val updated = _appearance.value.copy(accent = accent)
+        _appearance.value = updated
+        appearancePrefs.save(updated)
+    }
+
+    fun setWallpaper(wallpaper: CoeurWallpaper) {
+        val updated = _appearance.value.copy(wallpaper = wallpaper)
+        _appearance.value = updated
+        appearancePrefs.save(updated)
+    }
+
+    fun setDoodle(doodle: CoeurDoodle) {
+        val updated = _appearance.value.copy(doodle = doodle)
+        _appearance.value = updated
+        appearancePrefs.save(updated)
+    }
+
+    fun setDoodleIntensity(intensity: Float) {
+        val updated = _appearance.value.copy(doodleIntensity = intensity.coerceIn(0.25f, 1.0f))
+        _appearance.value = updated
+        appearancePrefs.save(updated)
+    }
+
+    // ---- Favorites, Starred & History ----
+
+    fun toggleRoomFavorite(roomId: String) {
+        viewModelScope.launch {
+            repository.toggleRoomFavorite(roomId)
+        }
+    }
+
+    fun toggleMessageStarred(messageId: String) {
+        viewModelScope.launch {
+            repository.toggleMessageStarred(messageId)
+        }
+    }
+
+    fun clearRoomHistory(roomId: String) {
+        viewModelScope.launch {
+            val count = repository.clearRoomHistory(roomId)
+            showBanner("Cleared $count messages")
+        }
+    }
+
+    fun clearAllChatHistory() {
+        viewModelScope.launch {
+            val count = repository.clearAllChatHistory()
+            showBanner("Cleared $count messages")
+        }
+    }
+
+    // ---- Identity & Connections ----
+
     fun claimUsername(username: String) {
         viewModelScope.launch {
             repository.claimOrUpdateUsername(username)
-                .onSuccess { updated -> showBanner("@${updated.ephemeralHandle} live on relays") }
+                .onSuccess { updated -> showBanner("@${updated.ephemeralHandle} is live") }
                 .onFailure { err -> showBanner(err.localizedMessage ?: "Invalid username") }
         }
     }
@@ -198,11 +322,13 @@ class CipheraViewModel(
                         it.copy(
                             showCreateRoomDialog = false,
                             unlockedRoomIds = it.unlockedRoomIds + created.id,
-                            panicReceipt = null
+                            panicReceipt = null,
+                            selectedTab = MainTab.CHATS,
+                            settingsSubPage = null
                         )
                     }
                     activeRoomIdFlow.value = created.id
-                    showBanner("Room code: ${created.inviteCode}")
+                    showBanner("Invite code: ${created.inviteCode}")
                 }
                 .onFailure { err ->
                     showBanner(err.localizedMessage ?: "Could not create room")
@@ -222,11 +348,13 @@ class CipheraViewModel(
                         showConnectDialog = false,
                         showQrScanner = false,
                         unlockedRoomIds = it.unlockedRoomIds + room.id,
-                        panicReceipt = null
+                        panicReceipt = null,
+                        selectedTab = MainTab.CHATS,
+                        settingsSubPage = null
                     )
                 }
                 activeRoomIdFlow.value = room.id
-                showBanner("Connected: ${room.title}")
+                showBanner("Connected with ${room.title}")
             }.onFailure { err ->
                 _uiControl.update { it.copy(showQrScanner = false) }
                 showBanner(err.localizedMessage ?: "Could not connect")
@@ -241,9 +369,19 @@ class CipheraViewModel(
         } else {
             activeRoomIdFlow.value = room.id
             _uiControl.update {
-                it.copy(isRelayInspectorActive = false, composerMode = ComposerMode.TEXT, composerText = "")
+                it.copy(
+                    isRelayInspectorActive = false,
+                    composerMode = ComposerMode.TEXT,
+                    composerText = "",
+                    settingsSubPage = null
+                )
             }
         }
+    }
+
+    fun openRoomById(roomId: String) {
+        val room = uiState.value.rooms.firstOrNull { it.id == roomId } ?: return
+        openRoom(room)
     }
 
     fun submitRoomPin(pin: String) {
@@ -391,6 +529,10 @@ class CipheraViewModel(
 
     fun startCall(callType: CallType) {
         val room = uiState.value.activeRoom ?: return
+        startCallInRoom(room, callType)
+    }
+
+    fun startCallInRoom(room: ChatRoom, callType: CallType) {
         viewModelScope.launch {
             repository.startCall(room, callType)
                 .onFailure { showBanner("Could not start call") }
@@ -425,6 +567,7 @@ class CipheraViewModel(
 
     fun reconnectRelaysNow() {
         repository.reconnectRelaysNow()
+        showBanner("Reconnecting relays…")
     }
 
     fun toggleDmTone() {
@@ -542,7 +685,7 @@ class CipheraViewModel(
     private fun showBanner(message: String) {
         _uiControl.update { it.copy(transientBanner = message) }
         viewModelScope.launch {
-            delay(2800L)
+            delay(2600L)
             if (_uiControl.value.transientBanner == message) {
                 _uiControl.update { it.copy(transientBanner = null) }
             }

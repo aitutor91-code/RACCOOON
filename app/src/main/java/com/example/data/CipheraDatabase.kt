@@ -7,7 +7,7 @@ import androidx.room.RoomDatabase
 
 @Database(
     entities = [RoomEntity::class, EnvelopeEntity::class, IdentityEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class CipheraDatabase : RoomDatabase() {

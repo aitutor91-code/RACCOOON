@@ -12,30 +12,40 @@ import android.net.Network
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -51,11 +61,14 @@ import com.example.network.CipheraNotificationHelper
 import com.example.network.EncryptedBlobTransferEngine
 import com.example.network.NostrRelayEngine
 import com.example.network.WebRtcCallManager
-import com.example.ui.adaptive.AdaptiveVisualEngine
 import com.example.ui.adaptive.ShockwavePanicOverlay
 import com.example.ui.screens.*
-import com.example.ui.theme.*
+import com.example.ui.theme.AppearancePreferences
+import com.example.ui.theme.CipheraTheme
+import com.example.ui.theme.LocalCoeurTokens
 import com.example.viewmodel.CipheraViewModel
+import com.example.viewmodel.MainTab
+import com.example.viewmodel.SettingsSubPage
 import kotlin.math.sqrt
 
 class MainActivity : ComponentActivity(), SensorEventListener {
@@ -68,13 +81,22 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            ),
+            navigationBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            )
+        )
 
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         accelerometer = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
 
         setContent {
-            CipheraApp(
+            CoeurApp(
                 onRegisterShakeHandler = { handler -> onShakeCallback = handler },
                 onRegisterResumeReconnect = { handler -> onResumeReconnectCallback = handler }
             )
@@ -113,7 +135,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 }
 
 @Composable
-private fun CipheraApp(
+private fun CoeurApp(
     onRegisterShakeHandler: ((() -> Unit)?) -> Unit,
     onRegisterResumeReconnect: ((() -> Unit)?) -> Unit
 ) {
@@ -130,6 +152,7 @@ private fun CipheraApp(
                 val webRtcCallManager = WebRtcCallManager(app)
                 val blobTransferEngine = EncryptedBlobTransferEngine(app.cacheDir, app.contentResolver)
                 val notificationHelper = CipheraNotificationHelper(app)
+                val appearancePrefs = AppearancePreferences(app)
                 val repo = DecentralizedRelayRepository(
                     dao = localDb.cipheraDao(),
                     crypto = crypto,
@@ -140,46 +163,35 @@ private fun CipheraApp(
                     blobTransferEngine = blobTransferEngine,
                     notificationHelper = notificationHelper
                 )
-                CipheraViewModel(repo)
+                CipheraViewModel(repo, appearancePrefs)
             }
         }
     )
 
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val activeVisual = AdaptiveVisualEngine.resolveForRoom(state.activeRoom, state.isRelayInspectorActive)
     val haptic = LocalHapticFeedback.current
-
     var pendingSaveAttachment by remember { mutableStateOf<FileAttachmentData?>(null) }
 
-    // Zero-permission SAF any-file picker (supports ANY file type up to 4 GB)
     val anyFilePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        uri?.let { viewModel.sendFileUri(it) }
-    }
+    ) { uri -> uri?.let { viewModel.sendFileUri(it) } }
 
-    // Zero-permission Android Photo Picker for images/videos
     val visualMediaPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        uri?.let { viewModel.sendFileUri(it) }
-    }
+    ) { uri -> uri?.let { viewModel.sendFileUri(it) } }
 
-    // Zero-permission SAF document saver for decrypted file downloads
     val saveFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("*/*")
     ) { uri ->
         val att = pendingSaveAttachment
         pendingSaveAttachment = null
         if (uri != null && att != null) {
-            val os = context.contentResolver.openOutputStream(uri)
-            if (os != null) {
+            context.contentResolver.openOutputStream(uri)?.let { os ->
                 viewModel.saveAttachmentToStream(att, os)
             }
         }
     }
 
-    // Android 13+ notification permission for incoming global messages & calls
     val notificationPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { _ -> }
@@ -196,7 +208,6 @@ private fun CipheraApp(
         }
     }
 
-    // Auto-reconnect WebSocket relays immediately on app resume or Wi-Fi <-> 4G/5G transitions
     DisposableEffect(viewModel) {
         onRegisterResumeReconnect { viewModel.reconnectRelaysNow() }
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -205,16 +216,10 @@ private fun CipheraApp(
                 viewModel.reconnectRelaysNow()
             }
         }
-        try {
-            cm?.registerDefaultNetworkCallback(netCallback)
-        } catch (_: Exception) {
-        }
+        runCatching { cm?.registerDefaultNetworkCallback(netCallback) }
         onDispose {
             onRegisterResumeReconnect(null)
-            try {
-                cm?.unregisterNetworkCallback(netCallback)
-            } catch (_: Exception) {
-            }
+            runCatching { cm?.unregisterNetworkCallback(netCallback) }
         }
     }
 
@@ -233,21 +238,22 @@ private fun CipheraApp(
         }
     }
 
-    CipheraTheme(darkTheme = activeVisual.isDark) {
+    CipheraTheme(darkTheme = false, appearance = state.appearance) {
+        val tokens = LocalCoeurTokens.current
         val identity = state.identity
+
         if (state.isLoading || identity == null) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(ObsidianVoid),
+                    .background(tokens.white),
                 contentAlignment = Alignment.Center
             ) {
-                CircularProgressIndicator(color = RelayPhosphorMint)
+                CircularProgressIndicator(color = tokens.accentDeep, strokeWidth = 2.5.dp)
             }
             return@CipheraTheme
         }
 
-        // First-launch 100% Google-free @username claim screen
         if (!identity.isProfileClaimed) {
             UsernameSetupScreen(
                 identity = identity,
@@ -262,36 +268,16 @@ private fun CipheraApp(
                 targetState = state.activeRoom,
                 transitionSpec = {
                     if (targetState != null) {
-                        (slideInHorizontally(
-                            initialOffsetX = { it / 3 },
-                            animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow)
-                        ) + fadeIn()) togetherWith fadeOut(spring(stiffness = Spring.StiffnessHigh))
+                        (slideInHorizontally(spring(stiffness = Spring.StiffnessMediumLow)) { it / 3 } + fadeIn()) togetherWith
+                            fadeOut(spring(stiffness = Spring.StiffnessHigh))
                     } else {
                         fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) togetherWith
-                            (slideOutHorizontally(targetOffsetX = { it / 3 }) + fadeOut())
+                            (slideOutHorizontally { it / 3 } + fadeOut())
                     }
                 },
-                label = "room_navigation"
+                label = "chat_navigation"
             ) { room ->
-                if (room == null) {
-                    InboxScreen(
-                        identity = identity,
-                        connectedRelays = state.connectedRelays,
-                        totalRelays = state.totalRelays,
-                        rooms = state.rooms,
-                        unlockedRoomIds = state.unlockedRoomIds,
-                        panicReceipt = state.panicReceipt,
-                        headerPanicTapCount = state.headerPanicTapCount,
-                        onHeaderPanicTap = viewModel::onHeaderPanicTap,
-                        onOpenRoom = viewModel::openRoom,
-                        onOpenCreateRoom = { viewModel.setShowCreateRoomDialog(true) },
-                        onOpenConnectDialog = { viewModel.setShowConnectDialog(true) },
-                        onOpenQrScanner = { viewModel.setShowQrScanner(true) },
-                        onOpenIdentitySheet = { viewModel.setShowIdentitySheet(true) },
-                        onOpenSecuritySheet = { viewModel.setShowSecuritySheet(true) },
-                        onDismissPanicReceipt = viewModel::dismissPanicReceipt
-                    )
-                } else {
+                if (room != null) {
                     ChatRoomScreen(
                         room = room,
                         messages = state.activeMessages,
@@ -305,6 +291,10 @@ private fun CipheraApp(
                         onHeaderPanicTap = viewModel::onHeaderPanicTap,
                         onToggleRelayInspector = viewModel::toggleRelayInspector,
                         onToggleDmTone = viewModel::toggleDmTone,
+                        onToggleFavorite = { viewModel.toggleRoomFavorite(room.id) },
+                        onToggleMessageStarred = viewModel::toggleMessageStarred,
+                        onClearRoomHistory = { viewModel.clearRoomHistory(room.id) },
+                        onOpenWallpaperSettings = viewModel::openAppearanceFromRoom,
                         onStartAudioCall = { viewModel.startCall(CallType.AUDIO) },
                         onStartVideoCall = { viewModel.startCall(CallType.VIDEO) },
                         onOpenCamera = { viewModel.setShowCameraCapture(true) },
@@ -325,10 +315,99 @@ private fun CipheraApp(
                         onVotePoll = viewModel::voteOnPoll,
                         onToggleSplitSettled = viewModel::toggleSplitSettled
                     )
+                } else if (state.settingsSubPage != null) {
+                    when (state.settingsSubPage) {
+                        SettingsSubPage.APPEARANCE -> AppearanceSettingsScreen(
+                            config = state.appearance,
+                            onSelectAccent = viewModel::setAccentPalette,
+                            onSelectDoodle = viewModel::setDoodle,
+                            onDoodleIntensityChanged = viewModel::setDoodleIntensity,
+                            onBack = { viewModel.openSettingsSubPage(null) }
+                        )
+                        SettingsSubPage.WALLPAPER -> WallpaperSettingsScreen(
+                            config = state.appearance,
+                            onSelectWallpaper = viewModel::setWallpaper,
+                            onSelectDoodle = viewModel::setDoodle,
+                            onBack = { viewModel.openSettingsSubPage(null) }
+                        )
+                        SettingsSubPage.FAVORITES -> FavoritesSettingsScreen(
+                            rooms = state.rooms,
+                            onToggleFavorite = viewModel::toggleRoomFavorite,
+                            onOpenRoom = viewModel::openRoom,
+                            onBack = { viewModel.openSettingsSubPage(null) }
+                        )
+                        SettingsSubPage.STARRED -> StarredMessagesScreen(
+                            starredMessages = state.starredMessages,
+                            onUnstar = viewModel::toggleMessageStarred,
+                            onOpenRoomById = viewModel::openRoomById,
+                            onBack = { viewModel.openSettingsSubPage(null) }
+                        )
+                        SettingsSubPage.CHAT_HISTORY -> ChatHistoryScreen(
+                            rooms = state.rooms,
+                            totalMessageCount = state.totalMessageCount,
+                            onClearRoomHistory = viewModel::clearRoomHistory,
+                            onClearAllHistory = viewModel::clearAllChatHistory,
+                            onBack = { viewModel.openSettingsSubPage(null) }
+                        )
+                        SettingsSubPage.NETWORK, null -> Unit
+                    }
+                } else {
+                    // Main iOS WhatsApp Shell with Bottom Tab Bar (Chats • Calls • Settings)
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            when (state.selectedTab) {
+                                MainTab.CHATS -> InboxScreen(
+                                    identity = identity,
+                                    connectedRelays = state.connectedRelays,
+                                    totalRelays = state.totalRelays,
+                                    rooms = state.rooms,
+                                    unlockedRoomIds = state.unlockedRoomIds,
+                                    panicReceipt = state.panicReceipt,
+                                    headerPanicTapCount = state.headerPanicTapCount,
+                                    onHeaderPanicTap = viewModel::onHeaderPanicTap,
+                                    onOpenRoom = viewModel::openRoom,
+                                    onToggleFavorite = viewModel::toggleRoomFavorite,
+                                    onClearRoomHistory = viewModel::clearRoomHistory,
+                                    onOpenStarredMessages = { viewModel.openSettingsSubPage(SettingsSubPage.STARRED) },
+                                    onOpenCreateRoom = { viewModel.setShowCreateRoomDialog(true) },
+                                    onOpenConnectDialog = { viewModel.setShowConnectDialog(true) },
+                                    onOpenQrScanner = { viewModel.setShowQrScanner(true) },
+                                    onOpenIdentitySheet = { viewModel.setShowIdentitySheet(true) },
+                                    onOpenSecuritySheet = { viewModel.setShowSecuritySheet(true) },
+                                    onDismissPanicReceipt = viewModel::dismissPanicReceipt
+                                )
+
+                                MainTab.CALLS -> CallsTabScreen(
+                                    rooms = state.rooms,
+                                    onStartCall = viewModel::startCallInRoom,
+                                    onOpenConnectDialog = { viewModel.setShowConnectDialog(true) }
+                                )
+
+                                MainTab.SETTINGS -> SettingsRootScreen(
+                                    identity = identity,
+                                    appearance = state.appearance,
+                                    favoriteCount = state.rooms.count { it.isFavorite },
+                                    starredCount = state.starredMessages.size,
+                                    totalMessageCount = state.totalMessageCount,
+                                    connectedRelays = state.connectedRelays,
+                                    totalRelays = state.totalRelays,
+                                    onOpenSubPage = { viewModel.openSettingsSubPage(it) },
+                                    onOpenIdentitySheet = { viewModel.setShowIdentitySheet(true) },
+                                    onOpenSecuritySheet = { viewModel.setShowSecuritySheet(true) },
+                                    onReconnectRelays = viewModel::reconnectRelaysNow
+                                )
+                            }
+                        }
+
+                        IosWhatsAppBottomBar(
+                            selectedTab = state.selectedTab,
+                            unreadChatsCount = state.rooms.sumOf { it.unreadCount },
+                            onSelectTab = viewModel::selectMainTab
+                        )
+                    }
                 }
             }
 
-            // Live CameraX photo capture overlay
             if (state.showCameraCapture) {
                 CameraCaptureScreen(
                     onPhotoCaptured = viewModel::sendCapturedPhoto,
@@ -336,7 +415,6 @@ private fun CipheraApp(
                 )
             }
 
-            // Live CameraX + ZXing QR Scanner overlay
             if (state.showQrScanner) {
                 QrScannerScreen(
                     onQrDetected = { scanned -> viewModel.connectByInput(scanned) },
@@ -344,7 +422,6 @@ private fun CipheraApp(
                 )
             }
 
-            // Live Global Two-Way WebRTC Audio/Video Call overlay (rings from Inbox or any room)
             val activeCall = state.activeCall
             if (activeCall != null) {
                 val callRoomTitle = state.rooms.firstOrNull { it.id == activeCall.roomId }?.title
@@ -364,7 +441,7 @@ private fun CipheraApp(
                 )
             }
 
-            // Transient banner
+            // Minimal floating toast banner
             AnimatedVisibility(
                 visible = state.transientBanner != null,
                 enter = slideInVertically { -it } + fadeIn(),
@@ -376,16 +453,16 @@ private fun CipheraApp(
             ) {
                 state.transientBanner?.let { banner ->
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = ObsidianVoid,
-                        border = BorderStroke(1.dp, RelayPhosphorMint),
+                        shape = RoundedCornerShape(999.dp),
+                        color = tokens.inkPrimary,
+                        border = BorderStroke(1.dp, tokens.accentSoft.copy(alpha = 0.6f)),
                         shadowElevation = 6.dp
                     ) {
                         Text(
                             text = banner,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = RelayPhosphorMint,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
                         )
                     }
                 }
@@ -441,7 +518,7 @@ private fun CipheraApp(
             state.pendingUnlockRoomId?.let { pendingId ->
                 val pendingRoom = state.rooms.firstOrNull { it.id == pendingId }
                 ThreadPinLockDialog(
-                    roomTitle = pendingRoom?.title ?: "Locked Room",
+                    roomTitle = pendingRoom?.title ?: "Locked Chat",
                     pinError = state.pinError,
                     onSubmitPin = viewModel::submitRoomPin,
                     onDismiss = viewModel::dismissPinDialog
@@ -453,5 +530,118 @@ private fun CipheraApp(
                 onAnimationFinished = viewModel::onPanicShockwaveComplete
             )
         }
+    }
+}
+
+@Composable
+private fun IosWhatsAppBottomBar(
+    selectedTab: MainTab,
+    unreadChatsCount: Int,
+    onSelectTab: (MainTab) -> Unit
+) {
+    val tokens = LocalCoeurTokens.current
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(tokens.white)
+            .navigationBarsPadding()
+    ) {
+        HorizontalDivider(thickness = 0.6.dp, color = tokens.hairline)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(60.dp)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceEvenly
+        ) {
+            BottomTabItem(
+                label = "Chats",
+                selected = selectedTab == MainTab.CHATS,
+                selectedIcon = Icons.Filled.ChatBubble,
+                unselectedIcon = Icons.Outlined.ChatBubbleOutline,
+                badgeCount = unreadChatsCount,
+                testTag = "tab_chats",
+                onClick = { onSelectTab(MainTab.CHATS) },
+                modifier = Modifier.weight(1f)
+            )
+            BottomTabItem(
+                label = "Calls",
+                selected = selectedTab == MainTab.CALLS,
+                selectedIcon = Icons.Filled.Call,
+                unselectedIcon = Icons.Outlined.Call,
+                badgeCount = 0,
+                testTag = "tab_calls",
+                onClick = { onSelectTab(MainTab.CALLS) },
+                modifier = Modifier.weight(1f)
+            )
+            BottomTabItem(
+                label = "Settings",
+                selected = selectedTab == MainTab.SETTINGS,
+                selectedIcon = Icons.Filled.Settings,
+                unselectedIcon = Icons.Outlined.Settings,
+                badgeCount = 0,
+                testTag = "tab_settings",
+                onClick = { onSelectTab(MainTab.SETTINGS) },
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun BottomTabItem(
+    label: String,
+    selected: Boolean,
+    selectedIcon: ImageVector,
+    unselectedIcon: ImageVector,
+    badgeCount: Int,
+    testTag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tokens = LocalCoeurTokens.current
+    val tint = if (selected) tokens.accentDeep else tokens.inkSecondary
+
+    Column(
+        modifier = modifier
+            .fillMaxHeight()
+            .clickable(onClick = onClick)
+            .testTag(testTag),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box {
+            Icon(
+                imageVector = if (selected) selectedIcon else unselectedIcon,
+                contentDescription = label,
+                tint = tint,
+                modifier = Modifier.size(24.dp)
+            )
+            if (badgeCount > 0) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 8.dp, y = (-4).dp)
+                        .background(tokens.accentDeep, RoundedCornerShape(999.dp))
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                ) {
+                    Text(
+                        text = badgeCount.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+            ),
+            color = tint
+        )
     }
 }

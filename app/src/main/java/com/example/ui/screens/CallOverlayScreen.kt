@@ -34,9 +34,9 @@ import com.example.data.CallSession
 import com.example.data.CallStatus
 import com.example.data.CallType
 import com.example.network.WebRtcCallManager
-import com.example.ui.adaptive.CuttingMatStudioBackground
-import com.example.ui.adaptive.StampedStatusPill
-import com.example.ui.theme.*
+import com.example.ui.theme.CoeurChatBackdrop
+import com.example.ui.theme.CoeurSerifFont
+import com.example.ui.theme.LocalCoeurTokens
 import kotlinx.coroutines.delay
 import org.webrtc.EglBase
 import org.webrtc.RendererCommon
@@ -59,6 +59,7 @@ fun CallOverlayScreen(
 ) {
     BackHandler(onBack = onEnd)
 
+    val tokens = LocalCoeurTokens.current
     val context = LocalContext.current
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
 
@@ -93,18 +94,13 @@ fun CallOverlayScreen(
     ) { results ->
         val allGranted = results.values.all { it }
         permissionsGranted = allGranted
-        if (allGranted) {
-            onPermissionsGranted(isVideo)
-        }
+        if (allGranted) onPermissionsGranted(isVideo)
     }
 
     LaunchedEffect(Unit) {
-        if (!permissionsGranted) {
-            permLauncher.launch(requiredPerms)
-        }
+        if (!permissionsGranted) permLauncher.launch(requiredPerms)
     }
 
-    // Configure real Android AudioManager communication mode during active call
     DisposableEffect(isMuted, isSpeakerOn) {
         try {
             audioManager?.mode = AudioManager.MODE_IN_COMMUNICATION
@@ -133,10 +129,10 @@ fun CallOverlayScreen(
 
     val pulseTransition = rememberInfiniteTransition(label = "call_pulse")
     val pulseScale by pulseTransition.animateFloat(
-        initialValue = 0.92f,
-        targetValue = 1.08f,
+        initialValue = 0.94f,
+        targetValue = 1.07f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1000, easing = FastOutSlowInEasing),
+            animation = tween(1100, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "pulse_scale"
@@ -144,24 +140,18 @@ fun CallOverlayScreen(
 
     val hasRemoteVideo = isVideo && remoteVideoTrack != null && eglContext != null
     val hasLocalVideo = isVideo && cameraEnabled && localVideoTrack != null && eglContext != null
+    val videoShowing = hasRemoteVideo || hasLocalVideo
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(CuttingMatDeep)
+            .background(if (videoShowing) Color(0xFF111110) else tokens.white)
             .testTag("call_overlay_screen")
     ) {
-        // Base backdrop: Cutting-Mat Studio surface for voice calls / dialing / waiting for remote video
-        if (!hasRemoteVideo) {
-            CuttingMatStudioBackground(
-                matCenter = CuttingMatCenter,
-                matEdge = CuttingMatDeep,
-                showLeafShadows = true
-            ) {}
+        if (!videoShowing) {
+            CoeurChatBackdrop(config = tokens.config)
         }
 
-        // Full-screen WebRTC Video Renderer:
-        // Shows live REMOTE video when connected; falls back to full-screen LOCAL preview while dialing
         if (hasRemoteVideo && remoteVideoTrack != null && eglContext != null) {
             WebRtcVideoSurface(
                 videoTrack = remoteVideoTrack!!,
@@ -172,28 +162,12 @@ fun CallOverlayScreen(
                     .fillMaxSize()
                     .testTag("call_remote_video")
             )
-            // Subtle top & bottom contrast scrims for crisp readability over live video
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(180.dp)
-                    .align(Alignment.TopCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color.Black.copy(alpha = 0.65f), Color.Transparent)
-                        )
-                    )
-            )
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(170.dp)
-                    .align(Alignment.BottomCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
-                        )
-                    )
+                    .align(Alignment.TopCenter)
+                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent)))
             )
         } else if (hasLocalVideo && localVideoTrack != null && eglContext != null) {
             WebRtcVideoSurface(
@@ -208,22 +182,20 @@ fun CallOverlayScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.28f))
+                    .background(Color.Black.copy(alpha = 0.25f))
             )
         }
 
-        // Floating Picture-in-Picture Local Camera Card when Remote Video is live
         if (hasRemoteVideo && hasLocalVideo && localVideoTrack != null && eglContext != null) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()
                     .padding(top = 18.dp, end = 16.dp)
-                    .width(108.dp)
-                    .height(152.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .border(2.dp, CreamPaper, RoundedCornerShape(14.dp))
-                    .background(DarkTexturedGrain)
+                    .width(106.dp)
+                    .height(150.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .border(2.dp, Color.White, RoundedCornerShape(16.dp))
                     .testTag("call_local_video_pip")
             ) {
                 WebRtcVideoSurface(
@@ -236,41 +208,37 @@ fun CallOverlayScreen(
             }
         }
 
-        // Top call header
+        // Top Call Header
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(top = 24.dp, start = 24.dp, end = if (hasRemoteVideo && hasLocalVideo) 136.dp else 24.dp)
+                .padding(top = 28.dp, start = 24.dp, end = if (hasRemoteVideo && hasLocalVideo) 136.dp else 24.dp)
                 .align(Alignment.TopCenter),
             horizontalAlignment = if (hasRemoteVideo && hasLocalVideo) Alignment.Start else Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            val pillLabel = when {
-                iceState == "P2P LIVE" -> if (isVideo) "P2P VIDEO • DTLS-SRTP" else "P2P VOICE • DTLS-SRTP"
-                iceState == "ICE CHECK" || iceState == "CONNECTING" -> "CONNECTING P2P"
-                iceState == "RECONNECTING" -> "RECONNECTING"
-                iceState == "NAT BLOCKED" -> "NAT RESTRICTED"
-                else -> if (isVideo) "ENCRYPTED VIDEO" else "ENCRYPTED VOICE"
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = if (videoShowing) Color.Black.copy(alpha = 0.45f) else tokens.accentSoft.copy(alpha = 0.55f),
+                border = BorderStroke(0.8.dp, if (videoShowing) Color.White.copy(alpha = 0.3f) else tokens.accentSoft)
+            ) {
+                Text(
+                    text = when (iceState) {
+                        "P2P LIVE" -> if (isVideo) "Encrypted Video · Live" else "Encrypted Voice · Live"
+                        "ICE CHECK", "CONNECTING" -> "Connecting…"
+                        else -> if (isVideo) "End-to-end Encrypted Video" else "End-to-end Encrypted Voice"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (videoShowing) Color.White else tokens.accentDeep,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                )
             }
-            val pillAccent = when (iceState) {
-                "P2P LIVE" -> RelayPhosphorMint
-                "NAT BLOCKED" -> StudioCoral
-                else -> StudioOchre
-            }
-
-            StampedStatusPill(
-                text = pillLabel,
-                accentColor = pillAccent,
-                backgroundColor = Color(0xCC0A1914),
-                borderColor = pillAccent.copy(alpha = 0.72f),
-                pulseDot = true
-            )
 
             Text(
-                text = roomTitle.uppercase(),
-                style = MaterialTheme.typography.displayMedium,
-                color = CreamPaper,
+                text = roomTitle,
+                style = MaterialTheme.typography.displayMedium.copy(fontFamily = CoeurSerifFont),
+                color = if (videoShowing) Color.White else tokens.inkPrimary,
                 maxLines = 1
             )
 
@@ -280,58 +248,50 @@ fun CallOverlayScreen(
                     call.status == CallStatus.RINGING -> "Ringing…"
                     else -> "%02d:%02d".format(elapsedSec / 60, elapsedSec % 60)
                 },
-                style = if (call.status == CallStatus.ACTIVE) {
-                    MaterialTheme.typography.headlineMedium.copy(
-                        fontFeatureSettings = "tnum",
-                        fontWeight = FontWeight.Black
-                    )
-                } else {
-                    MaterialTheme.typography.labelLarge
-                },
-                color = if (call.status == CallStatus.ACTIVE) RelayPhosphorMint else WarmSand
+                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                color = if (videoShowing) Color.White.copy(alpha = 0.85f) else tokens.inkSecondary
             )
         }
 
-        // Center tactile emblem for voice calls or camera-off state
-        if (!hasRemoteVideo && !hasLocalVideo) {
+        // Center Monogram Medallion for Voice Calls
+        if (!videoShowing) {
             Box(
                 modifier = Modifier
-                    .size((134 * pulseScale).dp)
+                    .size((138 * pulseScale).dp)
                     .align(Alignment.Center)
                     .clip(CircleShape)
-                    .background(StudioCoral.copy(alpha = 0.16f)),
+                    .background(tokens.accentSoft.copy(alpha = 0.36f)),
                 contentAlignment = Alignment.Center
             ) {
                 Surface(
                     modifier = Modifier.size(96.dp),
                     shape = CircleShape,
-                    color = CreamPaper,
-                    border = BorderStroke(2.5.dp, StudioInk),
+                    color = tokens.white,
+                    border = BorderStroke(2.dp, tokens.accentDeep),
                     shadowElevation = 6.dp
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (isVideo) Icons.Filled.VideocamOff else Icons.Filled.GraphicEq,
-                            contentDescription = null,
-                            tint = StudioCoral,
-                            modifier = Modifier.size(42.dp)
+                        Text(
+                            text = roomTitle.removePrefix("@").firstOrNull()?.uppercaseChar()?.toString() ?: "Œ",
+                            style = MaterialTheme.typography.displayMedium.copy(fontFamily = CoeurSerifFont),
+                            color = tokens.accentDeep
                         )
                     }
                 }
             }
         }
 
-        // Bottom controls
+        // Bottom Controls Pill
         Surface(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
                 .padding(bottom = 28.dp, start = 20.dp, end = 20.dp)
-                .widthIn(max = 460.dp)
+                .widthIn(max = 440.dp)
                 .fillMaxWidth(),
-            shape = RoundedCornerShape(22.dp),
-            color = DarkTexturedGrain.copy(alpha = 0.92f),
-            border = BorderStroke(1.5.dp, CreamPaper.copy(alpha = 0.18f)),
+            shape = RoundedCornerShape(32.dp),
+            color = if (videoShowing) Color(0xCC181715) else tokens.white.copy(alpha = 0.96f),
+            border = BorderStroke(0.8.dp, if (videoShowing) Color.White.copy(alpha = 0.2f) else tokens.hairline),
             shadowElevation = 8.dp
         ) {
             Row(
@@ -345,38 +305,26 @@ fun CallOverlayScreen(
                     Surface(
                         onClick = onDecline,
                         modifier = Modifier
-                            .size(64.dp)
+                            .size(62.dp)
                             .testTag("call_decline_button"),
                         shape = CircleShape,
-                        color = StudioCoral,
-                        border = BorderStroke(1.5.dp, StudioInk)
+                        color = Color(0xFFC8322B)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Filled.CallEnd,
-                                contentDescription = "Decline call",
-                                tint = CreamPaper,
-                                modifier = Modifier.size(28.dp)
-                            )
+                            Icon(Icons.Filled.CallEnd, contentDescription = "Decline call", tint = Color.White, modifier = Modifier.size(28.dp))
                         }
                     }
 
                     Surface(
                         onClick = onAccept,
                         modifier = Modifier
-                            .size(64.dp)
+                            .size(62.dp)
                             .testTag("call_accept_button"),
                         shape = CircleShape,
-                        color = RelayPhosphorMint,
-                        border = BorderStroke(1.5.dp, StudioInk)
+                        color = tokens.accentDeep
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Filled.Call,
-                                contentDescription = "Accept call",
-                                tint = StudioInk,
-                                modifier = Modifier.size(28.dp)
-                            )
+                            Icon(Icons.Filled.Call, contentDescription = "Accept call", tint = Color.White, modifier = Modifier.size(28.dp))
                         }
                     }
                 } else {
@@ -384,6 +332,7 @@ fun CallOverlayScreen(
                         icon = if (isMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
                         contentDesc = "Toggle mute",
                         active = isMuted,
+                        darkBackdrop = videoShowing,
                         testTag = "call_mute_button",
                         onClick = {
                             val next = !isMuted
@@ -396,6 +345,7 @@ fun CallOverlayScreen(
                         icon = if (isSpeakerOn) Icons.Filled.VolumeUp else Icons.Filled.VolumeDown,
                         contentDesc = "Toggle speaker",
                         active = isSpeakerOn,
+                        darkBackdrop = videoShowing,
                         testTag = "call_speaker_button",
                         onClick = { isSpeakerOn = !isSpeakerOn }
                     )
@@ -405,6 +355,7 @@ fun CallOverlayScreen(
                             icon = if (cameraEnabled) Icons.Filled.Videocam else Icons.Filled.VideocamOff,
                             contentDesc = "Toggle camera",
                             active = !cameraEnabled,
+                            darkBackdrop = videoShowing,
                             testTag = "call_camera_button",
                             onClick = {
                                 val next = !cameraEnabled
@@ -416,6 +367,7 @@ fun CallOverlayScreen(
                             icon = Icons.Filled.Cameraswitch,
                             contentDesc = "Flip camera",
                             active = false,
+                            darkBackdrop = videoShowing,
                             testTag = "call_flip_camera_button",
                             onClick = onSwitchCamera
                         )
@@ -424,19 +376,13 @@ fun CallOverlayScreen(
                     Surface(
                         onClick = onEnd,
                         modifier = Modifier
-                            .size(60.dp)
+                            .size(58.dp)
                             .testTag("call_end_button"),
                         shape = CircleShape,
-                        color = StudioCoral,
-                        border = BorderStroke(1.5.dp, StudioInk)
+                        color = Color(0xFFC8322B)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Filled.CallEnd,
-                                contentDescription = "End call",
-                                tint = CreamPaper,
-                                modifier = Modifier.size(26.dp)
-                            )
+                            Icon(Icons.Filled.CallEnd, contentDescription = "End call", tint = Color.White, modifier = Modifier.size(26.dp))
                         }
                     }
                 }
@@ -460,42 +406,22 @@ private fun WebRtcVideoSurface(
             setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
             setEnableHardwareScaler(true)
             setMirror(mirror)
-            if (isOverlay) {
-                setZOrderMediaOverlay(true)
-            }
+            if (isOverlay) setZOrderMediaOverlay(true)
         }
     }
 
-    LaunchedEffect(mirror) {
-        renderer.setMirror(mirror)
-    }
+    LaunchedEffect(mirror) { renderer.setMirror(mirror) }
 
     DisposableEffect(videoTrack, renderer) {
-        try {
-            videoTrack.addSink(renderer)
-        } catch (_: Exception) {
-        }
-        onDispose {
-            try {
-                videoTrack.removeSink(renderer)
-            } catch (_: Exception) {
-            }
-        }
+        runCatching { videoTrack.addSink(renderer) }
+        onDispose { runCatching { videoTrack.removeSink(renderer) } }
     }
 
     DisposableEffect(renderer) {
-        onDispose {
-            try {
-                renderer.release()
-            } catch (_: Exception) {
-            }
-        }
+        onDispose { runCatching { renderer.release() } }
     }
 
-    AndroidView(
-        factory = { renderer },
-        modifier = modifier
-    )
+    AndroidView(factory = { renderer }, modifier = modifier)
 }
 
 @Composable
@@ -503,25 +429,31 @@ private fun CallControlCircle(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     contentDesc: String,
     active: Boolean,
+    darkBackdrop: Boolean,
     testTag: String,
     onClick: () -> Unit
 ) {
+    val tokens = LocalCoeurTokens.current
+    val bg = when {
+        active -> tokens.accentDeep
+        darkBackdrop -> Color.White.copy(alpha = 0.16f)
+        else -> tokens.inputFill
+    }
+    val fg = when {
+        active -> Color.White
+        darkBackdrop -> Color.White
+        else -> tokens.inkPrimary
+    }
     Surface(
         onClick = onClick,
         modifier = Modifier
-            .size(52.dp)
+            .size(50.dp)
             .testTag(testTag),
         shape = CircleShape,
-        color = if (active) CreamPaper else Color.White.copy(alpha = 0.14f),
-        border = BorderStroke(1.25.dp, if (active) StudioInk else CreamPaper.copy(alpha = 0.28f))
+        color = bg
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDesc,
-                tint = if (active) StudioInk else CreamPaper,
-                modifier = Modifier.size(23.dp)
-            )
+            Icon(imageVector = icon, contentDescription = contentDesc, tint = fg, modifier = Modifier.size(22.dp))
         }
     }
 }

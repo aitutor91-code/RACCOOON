@@ -1,6 +1,6 @@
 {
-  "name": "Ciphera",
-  "description": "Privacy-first, metadata-minimized Android messenger prototype with an adaptive editorial visual engine, sealed-sender AES-GCM envelopes, MLS-style epochs, inline polls and splits, and panic wipe.",
+  "name": "cœur",
+  "description": "Private, end-to-end encrypted messenger with pure white and selectable accent themes, 15 custom chat doodles, 5 curated wallpapers, live WebRTC voice/video calls, and zero-login global messaging.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

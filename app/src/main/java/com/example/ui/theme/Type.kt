@@ -8,17 +8,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
 
+val CoeurSerifFont = FontFamily(
+    Font(R.font.fraunces, FontWeight.Normal),
+    Font(R.font.fraunces, FontWeight.Medium),
+    Font(R.font.fraunces, FontWeight.SemiBold),
+    Font(R.font.fraunces, FontWeight.Bold)
+)
+
 val DisplayCondensedFont = FontFamily(
-    Font(R.font.barlow_condensed, FontWeight.Normal),
-    Font(R.font.barlow_condensed, FontWeight.SemiBold),
-    Font(R.font.barlow_condensed, FontWeight.Bold)
+    Font(R.font.plus_jakarta_sans, FontWeight.SemiBold),
+    Font(R.font.plus_jakarta_sans, FontWeight.Bold)
 )
 
 val BodySansFont = FontFamily(
-    Font(R.font.plus_jakarta_sans, FontWeight.Normal),
-    Font(R.font.plus_jakarta_sans, FontWeight.Medium),
-    Font(R.font.plus_jakarta_sans, FontWeight.SemiBold),
-    Font(R.font.plus_jakarta_sans, FontWeight.Bold)
+    Font(R.font.inter, FontWeight.Normal),
+    Font(R.font.inter, FontWeight.Medium),
+    Font(R.font.inter, FontWeight.SemiBold),
+    Font(R.font.inter, FontWeight.Bold)
 )
 
 val CryptoMonoFont = FontFamily(
@@ -27,97 +33,89 @@ val CryptoMonoFont = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.Bold)
 )
 
-/** Large tabular figure style for hero counts, totals, epoch numbers, and live timers. */
 val TabularHeroNumberStyle = TextStyle(
-    fontFamily = DisplayCondensedFont,
-    fontWeight = FontWeight.Bold,
-    fontSize = 46.sp,
-    lineHeight = 46.sp,
-    letterSpacing = 0.5.sp,
+    fontFamily = CoeurSerifFont,
+    fontWeight = FontWeight.SemiBold,
+    fontSize = 40.sp,
+    lineHeight = 44.sp,
+    letterSpacing = (-0.6).sp,
     fontFeatureSettings = "tnum"
 )
 
 val CipheraTypography = Typography(
     displayLarge = TextStyle(
-        fontFamily = DisplayCondensedFont,
-        fontWeight = FontWeight.Bold,
-        fontSize = 42.sp,
+        fontFamily = CoeurSerifFont,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 38.sp,
         lineHeight = 42.sp,
-        letterSpacing = 0.6.sp,
-        fontFeatureSettings = "tnum"
+        letterSpacing = (-0.8).sp
     ),
     displayMedium = TextStyle(
         fontFamily = DisplayCondensedFont,
         fontWeight = FontWeight.Bold,
-        fontSize = 34.sp,
-        lineHeight = 35.sp,
-        letterSpacing = 0.4.sp,
-        fontFeatureSettings = "tnum"
+        fontSize = 32.sp,
+        lineHeight = 36.sp,
+        letterSpacing = (-0.6).sp
     ),
     headlineLarge = TextStyle(
         fontFamily = DisplayCondensedFont,
         fontWeight = FontWeight.Bold,
-        fontSize = 28.sp,
+        fontSize = 26.sp,
         lineHeight = 30.sp,
-        letterSpacing = 0.35.sp,
-        fontFeatureSettings = "tnum"
+        letterSpacing = (-0.4).sp
     ),
     headlineMedium = TextStyle(
         fontFamily = DisplayCondensedFont,
-        fontWeight = FontWeight.Bold,
-        fontSize = 23.sp,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 20.sp,
         lineHeight = 25.sp,
-        letterSpacing = 0.3.sp,
-        fontFeatureSettings = "tnum"
+        letterSpacing = (-0.2).sp
     ),
     titleLarge = TextStyle(
         fontFamily = BodySansFont,
-        fontWeight = FontWeight.Bold,
-        fontSize = 18.sp,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 17.sp,
         lineHeight = 22.sp,
-        fontFeatureSettings = "tnum"
+        letterSpacing = (-0.2).sp
     ),
     titleMedium = TextStyle(
         fontFamily = BodySansFont,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 15.sp,
+        fontSize = 15.5.sp,
         lineHeight = 20.sp,
-        fontFeatureSettings = "tnum"
+        letterSpacing = (-0.1).sp
     ),
     bodyLarge = TextStyle(
         fontFamily = BodySansFont,
         fontWeight = FontWeight.Normal,
-        fontSize = 15.sp,
-        lineHeight = 22.sp
+        fontSize = 15.5.sp,
+        lineHeight = 21.5.sp
     ),
     bodyMedium = TextStyle(
         fontFamily = BodySansFont,
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
-        lineHeight = 20.sp
+        lineHeight = 19.5.sp
     ),
     labelLarge = TextStyle(
-        fontFamily = CryptoMonoFont,
-        fontWeight = FontWeight.Bold,
-        fontSize = 12.sp,
-        lineHeight = 15.sp,
-        letterSpacing = 0.7.sp,
+        fontFamily = BodySansFont,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 13.sp,
+        lineHeight = 17.sp,
         fontFeatureSettings = "tnum"
     ),
     labelMedium = TextStyle(
-        fontFamily = CryptoMonoFont,
+        fontFamily = BodySansFont,
         fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        lineHeight = 14.sp,
-        letterSpacing = 0.75.sp,
+        fontSize = 12.sp,
+        lineHeight = 15.sp,
         fontFeatureSettings = "tnum"
     ),
     labelSmall = TextStyle(
-        fontFamily = CryptoMonoFont,
+        fontFamily = BodySansFont,
         fontWeight = FontWeight.Medium,
-        fontSize = 10.sp,
-        lineHeight = 12.sp,
-        letterSpacing = 0.85.sp,
+        fontSize = 11.sp,
+        lineHeight = 14.sp,
         fontFeatureSettings = "tnum"
     )
 )

@@ -51,8 +51,29 @@ interface CipheraDao {
     @Query("DELETE FROM sealed_envelopes WHERE expiresAtMs IS NOT NULL AND expiresAtMs <= :nowMs")
     suspend fun deleteExpiredEnvelopes(nowMs: Long): Int
 
+    @Query("DELETE FROM sealed_envelopes WHERE roomId = :roomId")
+    suspend fun deleteEnvelopesForRoom(roomId: String): Int
+
     @Query("DELETE FROM sealed_envelopes")
     suspend fun deleteAllEnvelopes(): Int
+
+    @Query("UPDATE rooms SET isFavorite = :isFavorite WHERE id = :roomId")
+    suspend fun setRoomFavorite(roomId: String, isFavorite: Boolean)
+
+    @Query("UPDATE rooms SET lastPreview = '' WHERE id = :roomId")
+    suspend fun clearRoomPreview(roomId: String)
+
+    @Query("UPDATE rooms SET lastPreview = ''")
+    suspend fun clearAllRoomPreviews()
+
+    @Query("UPDATE sealed_envelopes SET isStarred = :isStarred WHERE id = :envelopeId")
+    suspend fun setEnvelopeStarred(envelopeId: String, isStarred: Boolean)
+
+    @Query("SELECT * FROM sealed_envelopes WHERE isStarred = 1 ORDER BY createdAtMs DESC")
+    fun observeStarredEnvelopes(): Flow<List<EnvelopeEntity>>
+
+    @Query("SELECT COUNT(*) FROM sealed_envelopes")
+    fun observeTotalEnvelopeCount(): Flow<Int>
 
     @Query("SELECT * FROM local_identity WHERE id = 1 LIMIT 1")
     fun observeIdentity(): Flow<IdentityEntity?>

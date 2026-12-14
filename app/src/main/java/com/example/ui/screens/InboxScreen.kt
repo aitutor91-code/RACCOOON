@@ -1,40 +1,56 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.data.*
-import com.example.ui.adaptive.*
-import com.example.ui.theme.*
+import com.example.data.ChatRoom
+import com.example.data.LocalIdentity
+import com.example.data.PanicWipeReceipt
+import com.example.ui.theme.CoeurSerifFont
+import com.example.ui.theme.LocalCoeurTokens
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private enum class ChatFilter(val label: String) {
+    ALL("All"),
+    FAVORITES("Favorites"),
+    LOCKED("Locked")
+}
+
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun InboxScreen(
-    identity: LocalIdentity?,
+    identity: LocalIdentity,
     connectedRelays: Int,
     totalRelays: Int,
     rooms: List<ChatRoom>,
@@ -43,834 +59,667 @@ fun InboxScreen(
     headerPanicTapCount: Int,
     onHeaderPanicTap: () -> Unit,
     onOpenRoom: (ChatRoom) -> Unit,
+    onToggleFavorite: (String) -> Unit,
+    onClearRoomHistory: (String) -> Unit,
+    onOpenStarredMessages: () -> Unit,
     onOpenCreateRoom: () -> Unit,
     onOpenConnectDialog: () -> Unit,
     onOpenQrScanner: () -> Unit,
     onOpenIdentitySheet: () -> Unit,
     onOpenSecuritySheet: () -> Unit,
-    onDismissPanicReceipt: () -> Unit,
-    modifier: Modifier = Modifier
+    onDismissPanicReceipt: () -> Unit
 ) {
-    val listState = rememberLazyListState()
-    val parallaxOffsetPx by remember {
-        derivedStateOf {
-            (listState.firstVisibleItemIndex * 220f) + listState.firstVisibleItemScrollOffset.toFloat()
+    val tokens = LocalCoeurTokens.current
+    var searchQuery by remember { mutableStateOf("") }
+    var activeFilter by remember { mutableStateOf(ChatFilter.ALL) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var contextMenuRoom by remember { mutableStateOf<ChatRoom?>(null) }
+
+    val filteredRooms = remember(rooms, searchQuery, activeFilter) {
+        rooms.filter { room ->
+            val matchesFilter = when (activeFilter) {
+                ChatFilter.ALL -> true
+                ChatFilter.FAVORITES -> room.isFavorite
+                ChatFilter.LOCKED -> room.isLocked
+            }
+            val matchesSearch = if (searchQuery.isBlank()) {
+                true
+            } else {
+                room.title.contains(searchQuery, ignoreCase = true) ||
+                    room.lastPreview.contains(searchQuery, ignoreCase = true) ||
+                    room.subtitle.contains(searchQuery, ignoreCase = true)
+            }
+            matchesFilter && matchesSearch
         }
     }
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = CuttingMatDeep,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = onOpenCreateRoom,
-                containerColor = StudioCoral,
-                contentColor = StudioInk,
-                shape = RoundedCornerShape(14.dp),
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(tokens.white)
+            .statusBarsPadding()
+            .testTag("inbox_screen")
+    ) {
+        // iOS WhatsApp Top Bar: Left [...] More Menu | Right [Camera] [+ New]
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box {
+                Surface(
+                    onClick = { showOverflowMenu = true },
+                    modifier = Modifier
+                        .size(36.dp)
+                        .testTag("inbox_more_menu_button"),
+                    shape = CircleShape,
+                    color = tokens.inputFill
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.MoreHoriz,
+                            contentDescription = "More options",
+                            tint = tokens.inkPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                DropdownMenu(
+                    expanded = showOverflowMenu,
+                    onDismissRequest = { showOverflowMenu = false },
+                    containerColor = tokens.white,
+                    shape = RoundedCornerShape(16.dp),
+                    shadowElevation = 8.dp
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Add Contact", style = MaterialTheme.typography.bodyLarge, color = tokens.inkPrimary) },
+                        leadingIcon = { Icon(Icons.Outlined.PersonAdd, contentDescription = null, tint = tokens.accentDeep) },
+                        onClick = {
+                            showOverflowMenu = false
+                            onOpenConnectDialog()
+                        },
+                        modifier = Modifier.testTag("menu_add_contact")
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Scan QR Code", style = MaterialTheme.typography.bodyLarge, color = tokens.inkPrimary) },
+                        leadingIcon = { Icon(Icons.Filled.QrCodeScanner, contentDescription = null, tint = tokens.accentDeep) },
+                        onClick = {
+                            showOverflowMenu = false
+                            onOpenQrScanner()
+                        },
+                        modifier = Modifier.testTag("menu_scan_qr")
+                    )
+                    DropdownMenuItem(
+                        text = { Text("My QR Code", style = MaterialTheme.typography.bodyLarge, color = tokens.inkPrimary) },
+                        leadingIcon = { Icon(Icons.Filled.QrCode2, contentDescription = null, tint = tokens.accentDeep) },
+                        onClick = {
+                            showOverflowMenu = false
+                            onOpenIdentitySheet()
+                        },
+                        modifier = Modifier.testTag("menu_my_qr")
+                    )
+                    DropdownMenuItem(
+                        text = { Text("New Group", style = MaterialTheme.typography.bodyLarge, color = tokens.inkPrimary) },
+                        leadingIcon = { Icon(Icons.Outlined.GroupAdd, contentDescription = null, tint = tokens.accentDeep) },
+                        onClick = {
+                            showOverflowMenu = false
+                            onOpenCreateRoom()
+                        },
+                        modifier = Modifier.testTag("menu_new_group")
+                    )
+                    HorizontalDivider(color = tokens.hairline, modifier = Modifier.padding(vertical = 4.dp))
+                    DropdownMenuItem(
+                        text = { Text("Vault & Security", style = MaterialTheme.typography.bodyLarge, color = tokens.inkPrimary) },
+                        leadingIcon = { Icon(Icons.Outlined.Shield, contentDescription = null, tint = tokens.accentDeep) },
+                        onClick = {
+                            showOverflowMenu = false
+                            onOpenSecuritySheet()
+                        },
+                        modifier = Modifier.testTag("menu_vault_security")
+                    )
+                }
+            }
+
+            Spacer(Modifier.weight(1f))
+
+            // Quick QR / Camera circle
+            Surface(
+                onClick = onOpenQrScanner,
                 modifier = Modifier
-                    .navigationBarsPadding()
-                    .border(1.5.dp, StudioInk, RoundedCornerShape(14.dp))
-                    .testTag("new_room_fab")
+                    .size(36.dp)
+                    .testTag("inbox_qr_button"),
+                shape = CircleShape,
+                color = tokens.inputFill
             ) {
-                Icon(Icons.Filled.Add, contentDescription = "New room")
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Outlined.PhotoCamera,
+                        contentDescription = "Scan QR",
+                        tint = tokens.inkPrimary,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+
+            Spacer(Modifier.width(10.dp))
+
+            // Primary Deep Accent "+" circular button (exact iOS WhatsApp signature)
+            Surface(
+                onClick = onOpenConnectDialog,
+                modifier = Modifier
+                    .size(36.dp)
+                    .testTag("inbox_new_chat_button"),
+                shape = CircleShape,
+                color = tokens.accentDeep
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = "New chat",
+                        tint = Color.White,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
             }
         }
-    ) { innerPadding ->
-        CuttingMatStudioBackground(
-            modifier = Modifier.padding(innerPadding),
-            parallaxOffsetPx = parallaxOffsetPx
+
+        // Large iOS Display Title ("Chats") + minimalist relay status dot
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            LazyColumn(
-                state = listState,
+            Text(
+                text = "Chats",
+                style = MaterialTheme.typography.displayMedium.copy(
+                    fontSize = 33.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.8).sp
+                ),
+                color = tokens.inkPrimary,
+                modifier = Modifier
+                    .combinedClickable(onClick = onHeaderPanicTap)
+                    .testTag("inbox_brand_header")
+            )
+            Spacer(Modifier.width(10.dp))
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(if (connectedRelays > 0) tokens.accentDeep else tokens.hairline)
+            )
+            if (headerPanicTapCount > 0) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Wipe ${3 - headerPanicTapCount}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.accentDeep
+                )
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // Rounded iOS Search Bar
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .height(40.dp),
+            shape = RoundedCornerShape(12.dp),
+            color = tokens.inputFill
+        ) {
+            Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 680.dp)
-                    .align(Alignment.TopCenter),
-                contentPadding = PaddingValues(
-                    top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 16.dp,
-                    bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 92.dp,
-                    start = 18.dp,
-                    end = 18.dp
-                ),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // 1. Cream Paper Editorial Masthead Card
-                item(key = "masthead") {
-                    TactileStudioCard(
-                        backgroundColor = CreamPaper,
-                        borderColor = StudioInk,
-                        shadowOffset = 4.dp,
-                        cornerRadius = 16.dp,
-                        isDarkSurface = false
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                AngledPriorityTag(
-                                    label = "STUDIO • ZERO-GRAPH",
-                                    backgroundColor = WarmSand,
-                                    contentColor = StudioInk,
-                                    angleDegrees = -2.2f
-                                )
-                                StampedStatusPill(
-                                    text = if (connectedRelays > 0) "RELAYS LIVE" else "CONNECTING",
-                                    accentColor = if (connectedRelays > 0) CuttingMatCenter else StudioCoral,
-                                    backgroundColor = if (connectedRelays > 0) {
-                                        RelayPhosphorMint.copy(alpha = 0.22f)
-                                    } else {
-                                        StudioCoral.copy(alpha = 0.16f)
-                                    },
-                                    borderColor = StudioInk,
-                                    pulseDot = true
-                                )
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.Bottom
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clickable(onClick = onHeaderPanicTap)
-                                        .testTag("inbox_panic_masthead"),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.inbox_title),
-                                            style = TabularHeroNumberStyle,
-                                            color = StudioInk
-                                        )
-                                        if (headerPanicTapCount > 0) {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                repeat(3) { i ->
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(8.dp)
-                                                            .clip(CircleShape)
-                                                            .background(
-                                                                if (i < headerPanicTapCount) BurnEmber else StudioInk.copy(alpha = 0.2f)
-                                                            )
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                    Text(
-                                        text = if (identity != null) "@${identity.ephemeralHandle}" else "LOCAL KEYPAIR",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = StudioCobalt,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-
-                                Column(
-                                    horizontalAlignment = Alignment.End,
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Text(
-                                        text = "${"%02d".format(connectedRelays)}/${"%02d".format(totalRelays)}",
-                                        style = MaterialTheme.typography.displayMedium,
-                                        color = StudioInk
-                                    )
-                                    DotMatrixGraphic(
-                                        rows = 2,
-                                        columns = 8,
-                                        activeColor = if (connectedRelays > 0) CuttingMatCenter else StudioCoral,
-                                        inactiveColor = StudioInk.copy(alpha = 0.16f),
-                                        activeFraction = if (totalRelays > 0) connectedRelays.toFloat() / totalRelays.toFloat() else 0f,
-                                        patternSeed = 19,
-                                        dotSize = 3.5.dp,
-                                        spacing = 2.5.dp
-                                    )
-                                }
-                            }
-                        }
+                Icon(
+                    imageVector = Icons.Outlined.Search,
+                    contentDescription = null,
+                    tint = tokens.inkTertiary,
+                    modifier = Modifier.size(19.dp)
+                )
+                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (searchQuery.isEmpty()) {
+                        Text(
+                            text = "Search",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = tokens.inkTertiary
+                        )
                     }
-                }
-
-                // 2. Color-Blocked 2x2 Tactile Action Grid (Coral, Warm Sand, Cobalt, Dark Grain)
-                item(key = "action_grid") {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            StudioActionTile(
-                                microLabel = "01 • PEER",
-                                title = "ADD @USER",
-                                icon = Icons.Filled.PersonAdd,
-                                backgroundColor = StudioCoral,
-                                contentColor = StudioInk,
-                                microColor = Color(0xFF33140E),
-                                isDarkSurface = false,
-                                testTagName = "connect_peer_icon_button",
-                                onClick = onOpenConnectDialog,
-                                modifier = Modifier.weight(1f)
-                            )
-                            StudioActionTile(
-                                microLabel = "02 • OPTIC",
-                                title = "SCAN QR",
-                                icon = Icons.Filled.QrCodeScanner,
-                                backgroundColor = WarmSand,
-                                contentColor = WarmSandInk,
-                                microColor = WarmSandMuted,
-                                isDarkSurface = false,
-                                testTagName = "scan_qr_icon_button",
-                                onClick = onOpenQrScanner,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            StudioActionTile(
-                                microLabel = "03 • CARD",
-                                title = "MY QR ID",
-                                icon = Icons.Filled.QrCode2,
-                                backgroundColor = StudioCobalt,
-                                contentColor = CreamPaper,
-                                microColor = Color(0xFFC8DCF8),
-                                isDarkSurface = true,
-                                testTagName = "identity_qr_button",
-                                onClick = onOpenIdentitySheet,
-                                modifier = Modifier.weight(1f)
-                            )
-                            StudioActionTile(
-                                microLabel = "04 • WIPE",
-                                title = "VAULT",
-                                icon = Icons.Filled.Shield,
-                                backgroundColor = DarkTexturedGrain,
-                                contentColor = ChalkWhite,
-                                microColor = BurnEmber,
-                                iconTint = BurnEmber,
-                                isDarkSurface = true,
-                                testTagName = "vault_security_button",
-                                onClick = onOpenSecuritySheet,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
-
-                if (panicReceipt != null) {
-                    item(key = "panic_banner") {
-                        TactileStudioCard(
-                            backgroundColor = DarkTexturedGrain,
-                            borderColor = BurnEmber,
-                            shadowColor = StudioInk,
-                            isDarkSurface = true
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Text("KEYS WIPED", style = MaterialTheme.typography.headlineMedium, color = BurnEmber)
-                                    Text(
-                                        text = "NEW HANDLE • @${panicReceipt.newHandle}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = ChalkWhite
-                                    )
-                                }
-                                IconButton(onClick = onDismissPanicReceipt) {
-                                    Icon(Icons.Filled.Close, contentDescription = "Dismiss", tint = SilverMuted)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 3. Editorial Grid Section Header on the Cutting Mat
-                item(key = "channels_header") {
-                    Row(
+                    BasicTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = tokens.inkPrimary),
+                        cursorBrush = SolidColor(tokens.accentDeep),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Bottom
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "ENCRYPTED STREAMS",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = CuttingMatCrosshair
-                            )
-                            Text(
-                                text = "CHANNELS",
-                                style = MaterialTheme.typography.headlineLarge,
-                                color = ChalkWhite
-                            )
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            DotMatrixGraphic(
-                                rows = 2,
-                                columns = 6,
-                                activeColor = RelayPhosphorMint,
-                                inactiveColor = CuttingMatGridMajor,
-                                activeFraction = if (rooms.isNotEmpty()) 1f else 0.35f,
-                                dotSize = 3.dp,
-                                spacing = 2.5.dp
-                            )
-                            Text(
-                                text = "%02d".format(rooms.size),
-                                style = MaterialTheme.typography.displayMedium,
-                                color = WarmSand
-                            )
-                        }
-                    }
+                            .testTag("inbox_search_input")
+                    )
                 }
-
-                if (rooms.isEmpty()) {
-                    item(key = "empty_inbox") {
-                        TactileStudioCard(
-                            backgroundColor = CreamPaper,
-                            borderColor = StudioInk,
-                            shadowOffset = 4.dp,
-                            cornerRadius = 16.dp,
-                            isDarkSurface = false
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(22.dp),
-                                verticalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    AngledPriorityTag(
-                                        label = "STANDBY",
-                                        backgroundColor = WarmSand,
-                                        contentColor = StudioInk,
-                                        angleDegrees = 2.1f
-                                    )
-                                    DotMatrixGraphic(
-                                        rows = 3,
-                                        columns = 7,
-                                        activeColor = StudioInk.copy(alpha = 0.65f),
-                                        inactiveColor = StudioInk.copy(alpha = 0.14f),
-                                        activeFraction = 0.6f,
-                                        patternSeed = 7,
-                                        dotSize = 3.dp,
-                                        spacing = 3.dp
-                                    )
-                                }
-
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        text = "EMPTY WORKBENCH",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = CreamPaperMuted
-                                    )
-                                    Text(
-                                        text = "NO CHATS YET",
-                                        style = MaterialTheme.typography.displayMedium,
-                                        color = StudioInk
-                                    )
-                                }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Button(
-                                        onClick = onOpenConnectDialog,
-                                        shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(1.5.dp, StudioInk),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = StudioCoral,
-                                            contentColor = StudioInk
-                                        ),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(48.dp)
-                                            .testTag("empty_connect_button")
-                                    ) {
-                                        Icon(Icons.Filled.AlternateEmail, contentDescription = null, modifier = Modifier.size(17.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("ADD @USER", style = MaterialTheme.typography.labelLarge)
-                                    }
-
-                                    Button(
-                                        onClick = onOpenCreateRoom,
-                                        shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(1.5.dp, StudioInk),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = DarkTexturedGrain,
-                                            contentColor = ChalkWhite
-                                        ),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(48.dp)
-                                            .testTag("empty_new_room_button")
-                                    ) {
-                                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(17.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("NEW ROOM", style = MaterialTheme.typography.labelLarge)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    itemsIndexed(rooms, key = { _, r -> r.id }) { index, room ->
-                        AdaptiveInboxRoomCard(
-                            room = room,
-                            index = index,
-                            isSessionUnlocked = unlockedRoomIds.contains(room.id),
-                            onClick = { onOpenRoom(room) }
+                if (searchQuery.isNotEmpty()) {
+                    IconButton(
+                        onClick = { searchQuery = "" },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Clear search",
+                            tint = tokens.inkSecondary,
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
             }
         }
+
+        Spacer(Modifier.height(12.dp))
+
+        // Horizontal iOS Filter Pills: All • Favorites • Locked • Starred
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            ChatFilter.entries.forEach { filter ->
+                val selected = activeFilter == filter
+                Surface(
+                    onClick = { activeFilter = filter },
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (selected) tokens.accentSoft.copy(alpha = 0.55f) else tokens.inputFill,
+                    modifier = Modifier.testTag("filter_pill_${filter.name.lowercase()}")
+                ) {
+                    Text(
+                        text = filter.label,
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                        ),
+                        color = if (selected) tokens.accentDeep else tokens.inkSecondary,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                    )
+                }
+            }
+
+            Surface(
+                onClick = onOpenStarredMessages,
+                shape = RoundedCornerShape(999.dp),
+                color = tokens.inputFill,
+                modifier = Modifier.testTag("filter_pill_starred")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.StarOutline,
+                        contentDescription = null,
+                        tint = tokens.accentDeep,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "Starred",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                        color = tokens.inkSecondary
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        if (panicReceipt != null) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                shape = RoundedCornerShape(14.dp),
+                color = tokens.surfaceTint,
+                border = BorderStroke(1.dp, tokens.accentSoft)
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Vault cleared · @${panicReceipt.newHandle}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = tokens.inkPrimary
+                        )
+                        Text(
+                            text = "${panicReceipt.purgedEnvelopesCount} messages purged",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = tokens.inkSecondary
+                        )
+                    }
+                    TextButton(onClick = onDismissPanicReceipt) {
+                        Text("Done", color = tokens.accentDeep)
+                    }
+                }
+            }
+        }
+
+        // Chat List or Refined Empty State
+        if (filteredRooms.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 32.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        modifier = Modifier.size(72.dp),
+                        shape = CircleShape,
+                        color = tokens.surfaceTint,
+                        border = BorderStroke(1.dp, tokens.accentSoft.copy(alpha = 0.7f))
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(16.dp)) {
+                            Image(
+                                painter = painterResource(id = R.drawable.coeur_logo_mark),
+                                contentDescription = null,
+                                contentScale = ContentScale.Fit,
+                                alpha = 0.75f
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = when {
+                            searchQuery.isNotBlank() -> "No matching chats"
+                            activeFilter == ChatFilter.FAVORITES -> "No favorite chats yet"
+                            activeFilter == ChatFilter.LOCKED -> "No locked chats"
+                            else -> "Start your first chat"
+                        },
+                        style = MaterialTheme.typography.headlineMedium.copy(fontFamily = CoeurSerifFont),
+                        color = tokens.inkPrimary
+                    )
+
+                    Text(
+                        text = when {
+                            activeFilter == ChatFilter.FAVORITES -> "Long-press any chat to add it to Favorites."
+                            else -> "Add someone by @username, scan their QR, or share @${identity.ephemeralHandle}."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = tokens.inkSecondary,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
+
+                    if (activeFilter == ChatFilter.ALL && searchQuery.isBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = onOpenConnectDialog,
+                                shape = RoundedCornerShape(999.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = tokens.accentDeep,
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier.testTag("empty_connect_button")
+                            ) {
+                                Text("Add Contact")
+                            }
+                            Surface(
+                                onClick = onOpenIdentitySheet,
+                                shape = RoundedCornerShape(999.dp),
+                                color = tokens.accentSoft.copy(alpha = 0.45f),
+                                modifier = Modifier.testTag("empty_my_qr_button")
+                            ) {
+                                Text(
+                                    text = "My QR",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = tokens.accentDeep,
+                                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 16.dp)
+            ) {
+                items(filteredRooms, key = { it.id }) { room ->
+                    val isStillLocked = room.isLocked && !unlockedRoomIds.contains(room.id)
+                    WhatsAppChatRow(
+                        room = room,
+                        isStillLocked = isStillLocked,
+                        onClick = { onOpenRoom(room) },
+                        onLongClick = { contextMenuRoom = room }
+                    )
+                }
+            }
+        }
+    }
+
+    // Long-press quick action sheet on any chat row
+    contextMenuRoom?.let { room ->
+        ModalBottomSheet(
+            onDismissRequest = { contextMenuRoom = null },
+            containerColor = tokens.white,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = room.title,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = tokens.inkPrimary,
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
+                HorizontalDivider(color = tokens.hairline)
+                ListItem(
+                    headlineContent = {
+                        Text(if (room.isFavorite) "Remove from Favorites" else "Add to Favorites")
+                    },
+                    leadingContent = {
+                        Icon(
+                            if (room.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                            contentDescription = null,
+                            tint = tokens.accentDeep
+                        )
+                    },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .combinedClickable(onClick = {
+                            onToggleFavorite(room.id)
+                            contextMenuRoom = null
+                        })
+                )
+                ListItem(
+                    headlineContent = { Text("Clear Chat History", color = Color(0xFFC8322B)) },
+                    leadingContent = {
+                        Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = Color(0xFFC8322B))
+                    },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .combinedClickable(onClick = {
+                            onClearRoomHistory(room.id)
+                            contextMenuRoom = null
+                        })
+                )
+                Spacer(Modifier.height(12.dp))
+            }
+        }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun StudioActionTile(
-    microLabel: String,
-    title: String,
-    icon: ImageVector,
-    backgroundColor: Color,
-    contentColor: Color,
-    microColor: Color,
-    isDarkSurface: Boolean,
-    testTagName: String,
+private fun WhatsAppChatRow(
+    room: ChatRoom,
+    isStillLocked: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    iconTint: Color = contentColor
+    onLongClick: () -> Unit
 ) {
-    TactileStudioCard(
-        backgroundColor = backgroundColor,
-        borderColor = StudioInk,
-        shadowOffset = 3.5.dp,
-        cornerRadius = 14.dp,
-        isDarkSurface = isDarkSurface,
-        onClick = onClick,
-        modifier = modifier.testTag(testTagName)
+    val tokens = LocalCoeurTokens.current
+    val initial = room.title.removePrefix("@").firstOrNull()?.uppercaseChar()?.toString() ?: "C"
+    val timeLabel = remember(room.lastActivityMs) { formatInboxTime(room.lastActivityMs) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+            .testTag("room_row_${room.id}")
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 74.dp)
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 16.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = microLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = microColor,
-                    maxLines = 1
-                )
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = contentColor,
-                    maxLines = 1
-                )
-            }
+            // Circular monogram avatar with soft golden accent ring for favorites
             Box(
                 modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(contentColor.copy(alpha = if (isDarkSurface) 0.12f else 0.10f))
-                    .border(1.dp, contentColor.copy(alpha = 0.25f), RoundedCornerShape(10.dp)),
+                    .size(54.dp)
+                    .clip(CircleShape)
+                    .background(if (room.isFavorite) tokens.accentSoft.copy(alpha = 0.55f) else tokens.surfaceTint)
+                    .border(
+                        width = if (room.isFavorite) 1.5.dp else 1.dp,
+                        color = if (room.isFavorite) tokens.accentDeep.copy(alpha = 0.55f) else tokens.hairline,
+                        shape = CircleShape
+                    ),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = title,
-                    tint = iconTint,
-                    modifier = Modifier.size(20.dp)
+                Text(
+                    text = initial,
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        fontFamily = CoeurSerifFont,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = tokens.accentDeep
                 )
             }
-        }
-    }
-}
 
-@Composable
-private fun AdaptiveInboxRoomCard(
-    room: ChatRoom,
-    index: Int,
-    isSessionUnlocked: Boolean,
-    onClick: () -> Unit
-) {
-    val timeLabel = SimpleDateFormat("HH:mm", Locale.US).format(Date(room.lastActivityMs))
-
-    // Color-blocked tactile card palette mapped to room mood & studio variety
-    data class RoomCardStock(
-        val bg: Color,
-        val fg: Color,
-        val muted: Color,
-        val stickerBg: Color,
-        val stickerFg: Color,
-        val tag: String,
-        val isDark: Boolean,
-        val angle: Float
-    )
-
-    val stock = when (room.mood) {
-        RoomMood.GROUP_PLANNING -> RoomCardStock(
-            bg = CreamPaper,
-            fg = StudioInk,
-            muted = CreamPaperMuted,
-            stickerBg = StudioCoral,
-            stickerFg = StudioInk,
-            tag = "GROUP",
-            isDark = false,
-            angle = -2.2f
-        )
-        RoomMood.EPHEMERAL_BURN -> RoomCardStock(
-            bg = DarkTexturedGrain,
-            fg = ChalkWhite,
-            muted = SilverMuted,
-            stickerBg = BurnEmber,
-            stickerFg = ChalkWhite,
-            tag = "BURN",
-            isDark = true,
-            angle = 2.0f
-        )
-        RoomMood.PRIVATE_DM -> {
-            if (index % 2 == 0) {
-                RoomCardStock(
-                    bg = WarmSand,
-                    fg = WarmSandInk,
-                    muted = WarmSandMuted,
-                    stickerBg = StudioCobalt,
-                    stickerFg = CreamPaper,
-                    tag = "DM",
-                    isDark = false,
-                    angle = -1.8f
-                )
-            } else {
-                RoomCardStock(
-                    bg = StudioCobalt,
-                    fg = CreamPaper,
-                    muted = Color(0xFFD0E1FA),
-                    stickerBg = WarmSand,
-                    stickerFg = StudioInk,
-                    tag = "DM",
-                    isDark = true,
-                    angle = 1.9f
-                )
-            }
-        }
-    }
-
-    TactileStudioCard(
-        backgroundColor = stock.bg,
-        borderColor = StudioInk,
-        shadowOffset = 3.5.dp,
-        cornerRadius = 15.dp,
-        isDarkSurface = stock.isDark,
-        onClick = onClick,
-        modifier = Modifier.testTag("room_card_${room.id}")
-    ) {
-        if (room.mood == RoomMood.GROUP_PLANNING) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
-            ) {
-                Box(Modifier.weight(1f).fillMaxHeight().background(StudioCoral))
-                Box(Modifier.weight(1f).fillMaxHeight().background(WarmSand))
-                Box(Modifier.weight(1f).fillMaxHeight().background(StudioCobalt))
-            }
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    AngledPriorityTag(
-                        label = stock.tag,
-                        backgroundColor = stock.stickerBg,
-                        contentColor = stock.stickerFg,
-                        angleDegrees = stock.angle
-                    )
                     Text(
-                        text = "EP#${"%02d".format(room.epochNumber)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = stock.muted
+                        text = room.title,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = tokens.inkPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
-                    if (room.isLocked) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = timeLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (room.unreadCount > 0) tokens.accentDeep else tokens.inkTertiary
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    if (isStillLocked) {
                         Icon(
-                            imageVector = Icons.Filled.Lock,
+                            imageVector = Icons.Outlined.Lock,
                             contentDescription = "Locked",
-                            tint = if (isSessionUnlocked) RelayPhosphorMint else stock.stickerBg,
+                            tint = tokens.accentDeep,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    } else if (room.lastPreview.isNotBlank()) {
+                        Icon(
+                            imageVector = Icons.Filled.DoneAll,
+                            contentDescription = null,
+                            tint = tokens.accentDeep,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+
+                    Text(
+                        text = when {
+                            isStillLocked -> "Locked chat · Tap to unlock"
+                            room.lastPreview.isNotBlank() -> room.lastPreview
+                            else -> "Tap to start messaging"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = tokens.inkSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    if (room.isFavorite) {
+                        Icon(
+                            imageVector = Icons.Filled.Favorite,
+                            contentDescription = "Favorite",
+                            tint = tokens.accentDeep.copy(alpha = 0.7f),
                             modifier = Modifier.size(14.dp)
                         )
                     }
-                }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    DotMatrixGraphic(
-                        rows = 2,
-                        columns = 4,
-                        activeColor = stock.fg.copy(alpha = 0.65f),
-                        inactiveColor = stock.fg.copy(alpha = 0.16f),
-                        patternSeed = room.epochNumber + index,
-                        dotSize = 2.8.dp,
-                        spacing = 2.dp
-                    )
-                    Text(
-                        text = timeLabel,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = stock.fg
-                    )
-                }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = room.title,
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = stock.fg,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = if (room.isLocked && !isSessionUnlocked) "LOCKED • PIN REQUIRED" else room.lastPreview.ifBlank { room.subtitle },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = stock.muted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun CreateRoomDialog(
-    onCreate: (title: String, mood: RoomMood, burnTtlSeconds: Int) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var title by remember { mutableStateOf("") }
-    var selectedMood by remember { mutableStateOf(RoomMood.GROUP_PLANNING) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = CreamPaper,
-        titleContentColor = StudioInk,
-        textContentColor = StudioInk,
-        shape = RoundedCornerShape(16.dp),
-        title = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("NEW ROOM", style = MaterialTheme.typography.headlineLarge, color = StudioInk)
-                AngledPriorityTag(
-                    label = "E2EE",
-                    backgroundColor = WarmSand,
-                    contentColor = StudioInk,
-                    angleDegrees = -2.5f
-                )
-            }
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    placeholder = { Text("Room name", color = CreamPaperMuted) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("create_room_title_input"),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = StudioInk,
-                        unfocusedTextColor = StudioInk,
-                        focusedContainerColor = EditorialCardCream,
-                        unfocusedContainerColor = EditorialCardCream,
-                        focusedBorderColor = StudioInk,
-                        unfocusedBorderColor = StudioInk.copy(alpha = 0.4f)
-                    )
-                )
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    listOf(
-                        Triple(RoomMood.PRIVATE_DM, "DM", WarmSand),
-                        Triple(RoomMood.GROUP_PLANNING, "GROUP", StudioCobalt),
-                        Triple(RoomMood.EPHEMERAL_BURN, "BURN", StudioCoral)
-                    ).forEach { (mood, label, activeColor) ->
-                        val selected = selectedMood == mood
-                        val fg = if (selected && mood == RoomMood.GROUP_PLANNING) CreamPaper else StudioInk
-                        Surface(
-                            onClick = { selectedMood = mood },
-                            modifier = Modifier.weight(1f).height(44.dp),
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (selected) activeColor else EditorialCardCream,
-                            border = BorderStroke(if (selected) 1.8.dp else 1.dp, StudioInk)
+                    if (room.unreadCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 20.dp, minHeight = 20.dp)
+                                .clip(CircleShape)
+                                .background(tokens.accentDeep)
+                                .padding(horizontal = 6.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = fg
-                                )
-                            }
+                            Text(
+                                text = room.unreadCount.toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White
+                            )
                         }
                     }
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onCreate(title, selectedMood, if (selectedMood == RoomMood.EPHEMERAL_BURN) 120 else 0) },
-                enabled = title.isNotBlank(),
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.5.dp, StudioInk),
-                colors = ButtonDefaults.buttonColors(containerColor = StudioCoral, contentColor = StudioInk),
-                modifier = Modifier.testTag("confirm_create_room_button")
-            ) {
-                Text("CREATE", style = MaterialTheme.typography.labelLarge)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("CANCEL", color = CreamPaperMuted, style = MaterialTheme.typography.labelLarge) }
         }
-    )
+
+        // Classic iOS inset hairline divider (aligned under text column)
+        HorizontalDivider(
+            modifier = Modifier.padding(start = 84.dp, end = 16.dp),
+            thickness = 0.6.dp,
+            color = tokens.hairline
+        )
+    }
 }
 
-@Composable
-fun ConnectPeerDialog(
-    isConnecting: Boolean,
-    onConnect: (input: String) -> Unit,
-    onScanQr: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    var input by remember { mutableStateOf("") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = CreamPaper,
-        titleContentColor = StudioInk,
-        textContentColor = StudioInk,
-        shape = RoundedCornerShape(16.dp),
-        title = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("CONNECT", style = MaterialTheme.typography.headlineLarge, color = StudioInk)
-                AngledPriorityTag(
-                    label = "@USER / QR",
-                    backgroundColor = StudioCoral,
-                    contentColor = StudioInk,
-                    angleDegrees = 2.0f
-                )
-            }
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    placeholder = { Text("@username or CPH-code", color = CreamPaperMuted) },
-                    singleLine = true,
-                    enabled = !isConnecting,
-                    modifier = Modifier.fillMaxWidth().testTag("connect_input"),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = StudioInk,
-                        unfocusedTextColor = StudioInk,
-                        focusedContainerColor = EditorialCardCream,
-                        unfocusedContainerColor = EditorialCardCream,
-                        focusedBorderColor = StudioInk,
-                        unfocusedBorderColor = StudioInk.copy(alpha = 0.45f)
-                    )
-                )
-
-                Surface(
-                    onClick = onScanQr,
-                    enabled = !isConnecting,
-                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("dialog_scan_qr_button"),
-                    shape = RoundedCornerShape(10.dp),
-                    color = WarmSand,
-                    border = BorderStroke(1.5.dp, StudioInk)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxSize(),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Filled.QrCodeScanner, contentDescription = null, tint = StudioInk, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("SCAN QR CODE", style = MaterialTheme.typography.labelLarge, color = StudioInk)
-                    }
-                }
-
-                if (isConnecting) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = StudioCobalt)
-                        Text("SEARCHING RELAYS…", style = MaterialTheme.typography.labelSmall, color = StudioCobalt)
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onConnect(input) },
-                enabled = !isConnecting && input.trim().length >= 3,
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.5.dp, StudioInk),
-                colors = ButtonDefaults.buttonColors(containerColor = StudioCobalt, contentColor = CreamPaper),
-                modifier = Modifier.testTag("confirm_connect_button")
-            ) {
-                Text("CONNECT", style = MaterialTheme.typography.labelLarge)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("CANCEL", color = CreamPaperMuted, style = MaterialTheme.typography.labelLarge) }
-        }
-    )
+private fun formatInboxTime(epochMs: Long): String {
+    if (epochMs <= 0L) return ""
+    val now = System.currentTimeMillis()
+    val diffHours = (now - epochMs) / (1000L * 60L * 60L)
+    val pattern = if (diffHours < 24L) "h:mm a" else "MMM d"
+    return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(epochMs))
 }
