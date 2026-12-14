@@ -1,10 +1,15 @@
 package com.example
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -12,6 +17,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -41,7 +47,10 @@ import com.example.data.CallType
 import com.example.data.CipheraDatabase
 import com.example.data.DecentralizedRelayRepository
 import com.example.data.FileAttachmentData
+import com.example.network.CipheraNotificationHelper
+import com.example.network.EncryptedBlobTransferEngine
 import com.example.network.NostrRelayEngine
+import com.example.network.WebRtcCallManager
 import com.example.ui.adaptive.AdaptiveVisualEngine
 import com.example.ui.adaptive.ShockwavePanicOverlay
 import com.example.ui.screens.*
@@ -55,6 +64,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private var accelerometer: Sensor? = null
     private var lastShakeTimeMs = 0L
     private var onShakeCallback: (() -> Unit)? = null
+    private var onResumeReconnectCallback: (() -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -65,7 +75,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
         setContent {
             CipheraApp(
-                onRegisterShakeHandler = { handler -> onShakeCallback = handler }
+                onRegisterShakeHandler = { handler -> onShakeCallback = handler },
+                onRegisterResumeReconnect = { handler -> onResumeReconnectCallback = handler }
             )
         }
     }
@@ -75,6 +86,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         accelerometer?.let {
             sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
         }
+        onResumeReconnectCallback?.invoke()
     }
 
     override fun onPause() {
@@ -102,7 +114,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
 @Composable
 private fun CipheraApp(
-    onRegisterShakeHandler: ((() -> Unit)?) -> Unit
+    onRegisterShakeHandler: ((() -> Unit)?) -> Unit,
+    onRegisterResumeReconnect: ((() -> Unit)?) -> Unit
 ) {
     val context = LocalContext.current
 
@@ -114,12 +127,18 @@ private fun CipheraApp(
                 val crypto = KeystoreCryptoManager()
                 val codec = SealedEnvelopeCodec(crypto)
                 val relayEngine = NostrRelayEngine()
+                val webRtcCallManager = WebRtcCallManager(app)
+                val blobTransferEngine = EncryptedBlobTransferEngine(app.cacheDir, app.contentResolver)
+                val notificationHelper = CipheraNotificationHelper(app)
                 val repo = DecentralizedRelayRepository(
                     dao = localDb.cipheraDao(),
                     crypto = crypto,
                     codec = codec,
                     relayEngine = relayEngine,
-                    contentResolver = app.contentResolver
+                    contentResolver = app.contentResolver,
+                    webRtcCallManager = webRtcCallManager,
+                    blobTransferEngine = blobTransferEngine,
+                    notificationHelper = notificationHelper
                 )
                 CipheraViewModel(repo)
             }
@@ -156,6 +175,45 @@ private fun CipheraApp(
             val os = context.contentResolver.openOutputStream(uri)
             if (os != null) {
                 viewModel.saveAttachmentToStream(att, os)
+            }
+        }
+    }
+
+    // Android 13+ notification permission for incoming global messages & calls
+    val notificationPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ -> }
+
+    LaunchedEffect(state.identity?.isProfileClaimed) {
+        if (state.identity?.isProfileClaimed == true && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    // Auto-reconnect WebSocket relays immediately on app resume or Wi-Fi <-> 4G/5G transitions
+    DisposableEffect(viewModel) {
+        onRegisterResumeReconnect { viewModel.reconnectRelaysNow() }
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val netCallback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                viewModel.reconnectRelaysNow()
+            }
+        }
+        try {
+            cm?.registerDefaultNetworkCallback(netCallback)
+        } catch (_: Exception) {
+        }
+        onDispose {
+            onRegisterResumeReconnect(null)
+            try {
+                cm?.unregisterNetworkCallback(netCallback)
+            } catch (_: Exception) {
             }
         }
     }
@@ -286,14 +344,20 @@ private fun CipheraApp(
                 )
             }
 
-            // Live Audio/Video Call overlay
+            // Live Global Two-Way WebRTC Audio/Video Call overlay (rings from Inbox or any room)
             val activeCall = state.activeCall
-            val activeRoom = state.activeRoom
-            if (activeCall != null && activeRoom != null) {
+            if (activeCall != null) {
+                val callRoomTitle = state.rooms.firstOrNull { it.id == activeCall.roomId }?.title
+                    ?: "@${activeCall.callerHandle}"
                 CallOverlayScreen(
-                    roomTitle = activeRoom.title,
+                    roomTitle = callRoomTitle,
                     call = activeCall,
                     currentUid = identity.pubkeyHex,
+                    webRtcCallManager = viewModel.webRtcCallManager,
+                    onToggleMic = viewModel::setCallMicMuted,
+                    onToggleCamera = viewModel::setCallCameraEnabled,
+                    onSwitchCamera = viewModel::switchCallCamera,
+                    onPermissionsGranted = viewModel::onCallPermissionsGranted,
                     onAccept = viewModel::acceptActiveCall,
                     onDecline = { viewModel.endActiveCall(declined = true) },
                     onEnd = { viewModel.endActiveCall(declined = false) }

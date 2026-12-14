@@ -165,6 +165,12 @@ class SealedEnvelopeCodec(private val crypto: KeystoreCryptoManager) {
                     if (file.inlineBase64 != null) {
                         put("inlineBase64", file.inlineBase64)
                     }
+                    if (file.fileKeyBase64 != null) {
+                        put("fileKeyBase64", file.fileKeyBase64)
+                    }
+                    if (file.blobUrls.isNotEmpty()) {
+                        put("blobUrls", JSONArray(file.blobUrls))
+                    }
                 })
             }
         }
@@ -232,7 +238,16 @@ class SealedEnvelopeCodec(private val crypto: KeystoreCryptoManager) {
                 deliveryMode = fObj.getString("deliveryMode"),
                 inlineBase64 = if (fObj.has("inlineBase64") && !fObj.isNull("inlineBase64")) {
                     fObj.getString("inlineBase64")
-                } else null
+                } else null,
+                fileKeyBase64 = if (fObj.has("fileKeyBase64") && !fObj.isNull("fileKeyBase64")) {
+                    fObj.getString("fileKeyBase64")
+                } else null,
+                blobUrls = if (fObj.has("blobUrls") && !fObj.isNull("blobUrls")) {
+                    val arr = fObj.getJSONArray("blobUrls")
+                    buildList {
+                        for (i in 0 until arr.length()) add(arr.getString(i))
+                    }
+                } else emptyList()
             )
         } else null
 

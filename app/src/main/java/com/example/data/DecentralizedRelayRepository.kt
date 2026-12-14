@@ -5,9 +5,13 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Base64
 import com.example.crypto.*
+import com.example.network.CipheraNotificationHelper
+import com.example.network.EncryptedBlobTransferEngine
 import com.example.network.NostrEvent
 import com.example.network.NostrProtocol
 import com.example.network.NostrRelayEngine
+import com.example.network.RtcSignal
+import com.example.network.WebRtcCallManager
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import org.json.JSONArray
@@ -24,13 +28,16 @@ class DecentralizedRelayRepository(
     private val crypto: KeystoreCryptoManager,
     private val codec: SealedEnvelopeCodec,
     private val relayEngine: NostrRelayEngine,
-    private val contentResolver: ContentResolver
+    private val contentResolver: ContentResolver,
+    val webRtcCallManager: WebRtcCallManager,
+    private val blobTransferEngine: EncryptedBlobTransferEngine,
+    private val notificationHelper: CipheraNotificationHelper
 ) {
 
     companion object {
         const val MAX_FILE_SIZE_BYTES = 4L * 1024L * 1024L * 1024L
         private const val INLINE_MAX_BYTES = 24 * 1024L
-        private const val CHUNKED_RELAY_MAX_BYTES = 4L * 1024L * 1024L
+        private const val CHUNKED_RELAY_MAX_BYTES = 1536 * 1024L
         private const val CHUNK_SIZE_BYTES = 24 * 1024
         private const val PROTO_TAG = "ciphera-v3"
     }
@@ -57,10 +64,20 @@ class DecentralizedRelayRepository(
         }
     }
 
+    fun reconnectRelaysNow() {
+        relayEngine.reconnectDisconnected()
+    }
+
     fun observeRoom(roomId: String): Flow<ChatRoom?> = dao.observeRoom(roomId).map { it?.toDomain() }
 
     fun observeActiveCall(roomId: String): Flow<CallSession?> = _activeCalls.map { map ->
         map[roomId]?.takeIf { it.status == CallStatus.RINGING || it.status == CallStatus.ACTIVE }
+    }
+
+    fun observeAnyActiveCall(): Flow<CallSession?> = _activeCalls.map { map ->
+        map.values
+            .filter { it.status == CallStatus.ACTIVE || it.status == CallStatus.RINGING }
+            .maxByOrNull { it.createdAtMs }
     }
 
     fun observeMessages(room: ChatRoom): Flow<List<DecryptedMessage>> {
@@ -654,16 +671,33 @@ class DecentralizedRelayRepository(
                 }
 
                 else -> {
-                    val totalChunks = ((actualSize + CHUNK_SIZE_BYTES - 1) / CHUNK_SIZE_BYTES).toInt().coerceAtLeast(1)
+                    val uploaded = blobTransferEngine.encryptAndUploadFile(
+                        uri = uri,
+                        totalBytes = actualSize,
+                        onProgress = { processed, label ->
+                            onProgress(
+                                TransferProgressState(
+                                    transferId = transferId,
+                                    fileName = fileName,
+                                    bytesProcessed = processed,
+                                    totalBytes = actualSize,
+                                    isUpload = true,
+                                    statusLabel = label
+                                )
+                            )
+                        }
+                    )
                     FileAttachmentData(
                         transferId = transferId,
                         fileName = fileName,
                         mimeType = mimeType,
                         fileSizeBytes = actualSize,
                         sha256Prefix = shaPrefix,
-                        totalChunks = totalChunks,
-                        deliveryMode = "STREAM_4GB",
-                        inlineBase64 = null
+                        totalChunks = uploaded.segmentCount,
+                        deliveryMode = "ENCRYPTED_BLOB",
+                        inlineBase64 = null,
+                        fileKeyBase64 = uploaded.fileKeyBase64,
+                        blobUrls = uploaded.blobUrls
                     )
                 }
             }
@@ -788,12 +822,34 @@ class DecentralizedRelayRepository(
                 return@withContext Result.success(Unit)
             }
 
-            outputStream.use { out ->
-                val manifest = "Ciphera 4GB P2P Stream Receipt\nFile: ${attachment.fileName}\nSize: ${formatFileSize(attachment.fileSizeBytes)}\nSHA-256: ${attachment.sha256Prefix}\nChunks: ${attachment.totalChunks}\n"
-                out.write(manifest.toByteArray(Charsets.UTF_8))
+            if (attachment.deliveryMode == "ENCRYPTED_BLOB" &&
+                attachment.blobUrls.isNotEmpty() &&
+                !attachment.fileKeyBase64.isNullOrBlank()
+            ) {
+                blobTransferEngine.downloadAndDecryptToStream(
+                    blobUrls = attachment.blobUrls,
+                    fileKeyBase64 = attachment.fileKeyBase64,
+                    totalBytes = attachment.fileSizeBytes,
+                    outputStream = outputStream,
+                    onProgress = { written, label ->
+                        onProgress(
+                            TransferProgressState(
+                                transferId = attachment.transferId,
+                                fileName = attachment.fileName,
+                                bytesProcessed = written,
+                                totalBytes = attachment.fileSizeBytes,
+                                isUpload = false,
+                                statusLabel = label
+                            )
+                        )
+                    }
+                )
+                onProgress(null)
+                return@withContext Result.success(Unit)
             }
+
             onProgress(null)
-            Result.success(Unit)
+            Result.failure(IllegalStateException("Encrypted file data expired or unavailable"))
         } catch (e: CancellationException) {
             onProgress(null)
             throw e
@@ -818,6 +874,11 @@ class DecentralizedRelayRepository(
         )
         _activeCalls.update { it + (room.id to session) }
         publishCallSignal(identity, entity, roomKey, session)
+        webRtcCallManager.startOutgoingCall(
+            callId = session.id,
+            isVideo = callType == CallType.VIDEO,
+            onSendSignal = { signal -> publishRtcSignal(identity, entity, roomKey, signal) }
+        )
         Result.success(session)
     }
 
@@ -827,12 +888,21 @@ class DecentralizedRelayRepository(
         val updated = call.copy(status = CallStatus.ACTIVE, calleeUid = identity.pubkeyHex)
         _activeCalls.update { it + (call.roomId to updated) }
         publishCallSignal(identity, entity, roomKey, updated)
+        webRtcCallManager.answerIncomingCall(
+            callId = call.id,
+            isVideo = call.callType == CallType.VIDEO,
+            onSendSignal = { signal -> publishRtcSignal(identity, entity, roomKey, signal) }
+        )
         Result.success(Unit)
     }
 
     suspend fun endCall(call: CallSession, declined: Boolean = false): Result<Unit> = withContext(Dispatchers.IO) {
+        webRtcCallManager.endCall()
         val (identity, entity, roomKey) = loadRoomContext(call.roomId)
-            ?: return@withContext Result.success(Unit)
+            ?: run {
+                _activeCalls.update { it - call.roomId }
+                return@withContext Result.success(Unit)
+            }
         val updated = call.copy(status = if (declined) CallStatus.DECLINED else CallStatus.ENDED)
         _activeCalls.update { it - call.roomId }
         publishCallSignal(identity, entity, roomKey, updated)
@@ -882,6 +952,7 @@ class DecentralizedRelayRepository(
         val purgedEnvelopes = dao.deleteAllEnvelopes()
         val purgedEphemeral = dao.deleteEphemeralRooms()
         dao.deleteAllRooms()
+        webRtcCallManager.endCall()
         localChunkCache.clear()
         _activeCalls.value = emptyMap()
 
@@ -1014,6 +1085,56 @@ class DecentralizedRelayRepository(
             listOf("t", room.channelTag),
             listOf("t", PROTO_TAG),
             listOf("type", "call")
+        )
+        if (room.peerPubkeyHex.isNotBlank()) {
+            tags.add(listOf("p", room.peerPubkeyHex))
+        }
+        val ev = NostrProtocol.createSignedEvent(
+            privKey32 = priv,
+            kind = NostrProtocol.KIND_APP_DATA,
+            tags = tags,
+            content = content
+        )
+        relayEngine.publishEvent(ev)
+    }
+
+    private fun publishRtcSignal(
+        identity: IdentityEntity,
+        room: RoomEntity,
+        roomKey: SecretKey,
+        signal: RtcSignal
+    ) {
+        val priv = decryptIdentityPrivateKey(identity) ?: return
+        val plainObj = JSONObject().apply {
+            put("callId", signal.callId)
+            when (signal) {
+                is RtcSignal.Offer -> {
+                    put("rtcType", "OFFER")
+                    put("sdp", signal.sdp)
+                }
+                is RtcSignal.Answer -> {
+                    put("rtcType", "ANSWER")
+                    put("sdp", signal.sdp)
+                }
+                is RtcSignal.Ice -> {
+                    put("rtcType", "ICE")
+                    put("mid", signal.sdpMid)
+                    put("idx", signal.sdpMLineIndex)
+                    put("cand", signal.candidate)
+                }
+            }
+        }
+        val enc = RoomCipher.encryptBytes(roomKey, plainObj.toString().toByteArray(Charsets.UTF_8))
+        val content = JSONObject().apply {
+            put("iv", enc.ivBase64)
+            put("ct", enc.ciphertextBase64)
+        }.toString()
+
+        val tags = mutableListOf(
+            listOf("d", "rtc:${signal.callId}:${UUID.randomUUID().toString().take(8)}"),
+            listOf("t", room.channelTag),
+            listOf("t", PROTO_TAG),
+            listOf("type", "rtc")
         )
         if (room.peerPubkeyHex.isNotBlank()) {
             tags.add(listOf("p", room.peerPubkeyHex))
@@ -1201,6 +1322,16 @@ class DecentralizedRelayRepository(
                             lastPreview = previewText
                         )
                     )
+                    if (event.pubkey != identity.pubkeyHex &&
+                        System.currentTimeMillis() - tsMs < 60_000L &&
+                        decrypted.kind != MessageKind.SYSTEM_EPOCH
+                    ) {
+                        notificationHelper.notifyIncomingMessage(
+                            roomTitle = updatedTitle,
+                            senderHandle = senderHandle.ifBlank { "peer" },
+                            preview = previewText
+                        )
+                    }
                 } catch (_: Exception) {
                 }
             }
@@ -1225,10 +1356,44 @@ class DecentralizedRelayRepository(
                     if (System.currentTimeMillis() - session.createdAtMs > 90_000L && status == CallStatus.RINGING) return
 
                     if (status == CallStatus.ENDED || status == CallStatus.DECLINED) {
+                        webRtcCallManager.endCall()
                         _activeCalls.update { it - resolvedRoom.id }
                     } else {
                         _activeCalls.update { it + (resolvedRoom.id to session) }
+                        if (status == CallStatus.RINGING && session.callerUid != identity.pubkeyHex) {
+                            notificationHelper.notifyIncomingCall(
+                                roomTitle = resolvedRoom.title,
+                                callerHandle = session.callerHandle,
+                                isVideo = callType == CallType.VIDEO
+                            )
+                        }
                     }
+                } catch (_: Exception) {
+                }
+            }
+
+            "rtc" -> {
+                if (event.pubkey.equals(identity.pubkeyHex, ignoreCase = true)) return
+                try {
+                    val obj = JSONObject(event.content)
+                    val plain = RoomCipher.decryptBytes(resolvedKey, obj.getString("iv"), obj.getString("ct")) ?: return
+                    val rtcJson = JSONObject(String(plain, Charsets.UTF_8))
+                    val callId = rtcJson.getString("callId")
+                    val rtcType = rtcJson.getString("rtcType")
+                    val activeForRoom = _activeCalls.value[resolvedRoom.id]
+                    val isVideo = activeForRoom?.callType != CallType.AUDIO
+                    val signal: RtcSignal = when (rtcType) {
+                        "OFFER" -> RtcSignal.Offer(callId, rtcJson.getString("sdp"))
+                        "ANSWER" -> RtcSignal.Answer(callId, rtcJson.getString("sdp"))
+                        "ICE" -> RtcSignal.Ice(
+                            callId = callId,
+                            sdpMid = rtcJson.optString("mid", "0"),
+                            sdpMLineIndex = rtcJson.optInt("idx", 0),
+                            candidate = rtcJson.getString("cand")
+                        )
+                        else -> return
+                    }
+                    webRtcCallManager.onRemoteSignal(signal, isVideoForPendingAnswer = isVideo)
                 } catch (_: Exception) {
                 }
             }

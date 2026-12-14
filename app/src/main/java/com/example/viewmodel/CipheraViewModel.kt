@@ -21,7 +21,7 @@ data class CipheraUiState(
     val isLoading: Boolean = true,
     val identity: LocalIdentity? = null,
     val connectedRelays: Int = 0,
-    val totalRelays: Int = 4,
+    val totalRelays: Int = 6,
     val rooms: List<ChatRoom> = emptyList(),
     val activeRoomId: String? = null,
     val activeRoom: ChatRoom? = null,
@@ -90,9 +90,9 @@ class CipheraViewModel(
         if (room == null) flowOf(emptyList()) else repository.observeMessages(room)
     }
 
-    private val activeCallFlow: Flow<CallSession?> = activeRoomIdFlow.flatMapLatest { id ->
-        if (id == null) flowOf(null) else repository.observeActiveCall(id)
-    }
+    private val activeCallFlow: Flow<CallSession?> = repository.observeAnyActiveCall()
+
+    val webRtcCallManager get() = repository.webRtcCallManager
 
     val uiState: StateFlow<CipheraUiState> = combine(
         repository.localIdentityFlow,
@@ -405,6 +405,26 @@ class CipheraViewModel(
     fun endActiveCall(declined: Boolean = false) {
         val call = uiState.value.activeCall ?: return
         viewModelScope.launch { repository.endCall(call, declined) }
+    }
+
+    fun setCallMicMuted(muted: Boolean) {
+        repository.webRtcCallManager.setMicMuted(muted)
+    }
+
+    fun setCallCameraEnabled(enabled: Boolean) {
+        repository.webRtcCallManager.setCameraEnabled(enabled)
+    }
+
+    fun switchCallCamera() {
+        repository.webRtcCallManager.switchCamera()
+    }
+
+    fun onCallPermissionsGranted(isVideo: Boolean) {
+        repository.webRtcCallManager.onPermissionsGranted(isVideo)
+    }
+
+    fun reconnectRelaysNow() {
+        repository.reconnectRelaysNow()
     }
 
     fun toggleDmTone() {

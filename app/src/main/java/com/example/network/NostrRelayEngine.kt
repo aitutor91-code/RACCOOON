@@ -27,7 +27,9 @@ class NostrRelayEngine(
             "wss://relay.damus.io",
             "wss://nos.lol",
             "wss://relay.primal.net",
-            "wss://relay.nostr.band"
+            "wss://relay.nostr.band",
+            "wss://nostr.mom",
+            "wss://relay.snort.social"
         )
     }
 
@@ -72,6 +74,19 @@ class NostrRelayEngine(
         started = true
         relayUrls.forEach { url ->
             if (url.startsWith("wss://")) {
+                connectRelay(url, attempt = 0)
+            }
+        }
+    }
+
+    fun reconnectDisconnected() {
+        if (!started) {
+            start()
+            return
+        }
+        relayUrls.forEach { url ->
+            if (url.startsWith("wss://") && !openRelays.contains(url)) {
+                sockets.remove(url)?.cancel()
                 connectRelay(url, attempt = 0)
             }
         }

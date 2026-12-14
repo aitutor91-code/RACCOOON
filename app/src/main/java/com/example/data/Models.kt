@@ -83,7 +83,9 @@ data class FileAttachmentData(
     val sha256Prefix: String,
     val totalChunks: Int,
     val deliveryMode: String,
-    val inlineBase64: String? = null
+    val inlineBase64: String? = null,
+    val fileKeyBase64: String? = null,
+    val blobUrls: List<String> = emptyList()
 )
 
 data class TransferProgressState(
